@@ -1,0 +1,18 @@
+Técnico Analyzer — versão 0.40
+
+ROTAÇÃO E TELA DIVIDIDA
+• Girar o aparelho ou usar tela dividida não recria mais a tela: a página do roteador, a calculadora
+  HFC preenchida e a última etiqueta lida continuam abertas (só o layout é redesenhado).
+
+SUPORTE A PADRÕES WI-FI
+• O padrão da conexão Wi-Fi atual aparece como "em uso agora" (comprovado). Conectado em 6 GHz,
+  o Wi-Fi 6E fica confirmado.
+• Link "Conferir na ficha técnica do <aparelho>": abre uma busca do Google com nome comercial,
+  código do modelo e "qual tipo de Wi-Fi suporta". Sites de ficha técnica bloqueiam leitura
+  automática, por isso a conferência é feita no navegador.
+
+Observação: o "primeiro toque ignorado" visto nos testes era do método de teste (monkey), não do app.
+
+Testado no POCO Pad (Android 16), POCO X5 Pro (Android 14) e Motorola moto g62 5G (Android 13).
+
+Versão Android: 0.40 (versionCode 31)

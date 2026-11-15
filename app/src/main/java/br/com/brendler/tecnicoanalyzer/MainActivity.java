@@ -224,6 +224,9 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.40",
+            "Girar o aparelho (ou usar tela dividida) não recria mais a tela: a página do roteador, a calculadora HFC preenchida e a última etiqueta lida continuam abertas.\n"
+            + "Suporte a padrões Wi-Fi: o padrão da conexão atual aparece como \"em uso agora\" (comprovado; conectado em 6 GHz confirma o 6E) e há um link para conferir a ficha técnica do aparelho."},
         {"0.39",
             "Etiqueta do roteador: depois de \"Conectar ao Wi-Fi\", o app espera a conexão e pergunta se quer acessar as configurações, sem fotografar de novo.\n"
             + "A última etiqueta lida fica na aba Câmera (Acessar configurações / Ver dados) até fechar o app ou descartar.\n"
@@ -541,12 +544,32 @@ public class MainActivity extends Activity {
                 ax&&band6,
                 be&&(band24||band5||band6)
             };
+            // Prova mais forte que ficha técnica ou driver: o padrão da conexão Wi-Fi atual.
+            int inUse=-1;
+            try {
+                WifiInfo info=wm==null?null:wm.getConnectionInfo();
+                if(info!=null&&info.getFrequency()>0) { // frequência > 0 = conectado a uma rede Wi-Fi
+                    int standard=info.getWifiStandard(), freq=info.getFrequency();
+                    inUse=switch(standard) {
+                        case ScanResult.WIFI_STANDARD_11N -> 1;
+                        case ScanResult.WIFI_STANDARD_11AC -> 2;
+                        case ScanResult.WIFI_STANDARD_11AX -> freq>=5925?4:3;
+                        case ScanResult.WIFI_STANDARD_11BE -> 5;
+                        default -> -1;
+                    };
+                }
+            } catch(RuntimeException ignored) { }
+            if(inUse>=0) {
+                supported[inUse]=true;
+                if(inUse==4) { supported[3]=true; sixGhz=SIX_GHZ_CONFIRMED; } // conectado em 6 GHz: 6E comprovado
+            }
             for(int i=0;i<generations.length;i++) {
                 LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(0,dp(3),0,dp(3));
                 TextView generation=text(generations[i],13); generation.setTextColor(c.text);
                 TextView standard=text(standards[i],13); standard.setTextColor(c.text);
-                TextView band=text(bands[i],12); band.setGravity(Gravity.END); band.setTextColor(c.textSecondary);
+                TextView band=text(i==inUse?"em uso agora • "+bands[i]:bands[i],12); band.setGravity(Gravity.END);
+                band.setTextColor(i==inUse?c.good:c.textSecondary);
                 boolean unverified=supported[i]&&i==4&&sixGhz==SIX_GHZ_UNVERIFIED;
                 TextView mark=text(unverified?"?":supported[i]?"✓":"×",16); mark.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
                 mark.setTextColor(unverified?c.warn:supported[i]?c.good:c.bad);
@@ -556,11 +579,42 @@ public class MainActivity extends Activity {
                 row.addView(mark,new LinearLayout.LayoutParams(dp(22),-2));
                 card.addView(row);
             }
-            TextView note=text("Dados fornecidos pelo Android e pelo firmware Wi-Fi. O 6 GHz é confirmado pelos canais liberados no aparelho ou por redes 6 GHz detectadas."
+            TextView note=text("Dados fornecidos pelo Android e pelo firmware Wi-Fi. \"Em uso agora\" é o padrão da conexão atual (comprovado). O 6 GHz é confirmado pelos canais liberados no aparelho, por redes 6 GHz detectadas ou por conexão em 6 GHz."
                     +(sixGhz==SIX_GHZ_UNVERIFIED?" \"?\" = o driver declara 6 GHz, mas não foi possível confirmar: "+sixGhzReason+".":""),12);
             note.setTextColor(c.textMuted); card.addView(note);
+            // Sites de ficha técnica bloqueiam leitura automática (verificação anti-robô) e a busca do TudoCelular
+            // é feita por script: o link abre uma busca do Google, que leva à ficha (TudoCelular, GSMArena etc.).
+            String name=deviceMarketName();
+            TextView spec=text("Conferir na ficha técnica do "+name+" ›",13);
+            spec.setTextColor(c.link); spec.setPadding(0,dp(10),0,dp(4));
+            // Nome comercial + código do modelo (evita confundir versões parecidas) + a pergunta direta.
+            String model=Build.MODEL==null?"":Build.MODEL.trim();
+            String query=(name.toLowerCase(Locale.ROOT).contains(model.toLowerCase(Locale.ROOT))?name:name+" "+model)+" qual tipo de Wi-Fi suporta";
+            spec.setOnClickListener(v->openExternal("https://www.google.com/search?q="+Uri.encode(query),null));
+            card.addView(spec);
         }
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8); body.addView(card,lp);
+    }
+    private static String marketName;
+    /** Nome comercial do aparelho (ex.: "POCO X5 Pro 5G"); sem ele, fabricante + modelo (ex.: "Motorola moto g62 5G"). */
+    private static String deviceMarketName() {
+        if(marketName!=null) return marketName;
+        String name="";
+        for(String prop:new String[]{"ro.product.marketname","ro.product.vendor.marketname","ro.config.marketing_name"}) {
+            try {
+                java.lang.Process p=new ProcessBuilder("getprop",prop).redirectErrorStream(true).start();
+                try(BufferedReader r=new BufferedReader(new InputStreamReader(p.getInputStream()))) { String line=r.readLine(); if(line!=null) name=line.trim(); }
+                p.waitFor(1,TimeUnit.SECONDS);
+            } catch(Exception ignored) { }
+            if(!name.isEmpty()) break;
+        }
+        if(name.isEmpty()) {
+            String brand=Build.MANUFACTURER==null?"":Build.MANUFACTURER.trim(), model=Build.MODEL==null?"":Build.MODEL.trim();
+            if(!brand.isEmpty()) brand=brand.substring(0,1).toUpperCase(Locale.ROOT)+brand.substring(1);
+            name=model.toLowerCase(Locale.ROOT).startsWith(brand.toLowerCase(Locale.ROOT))?model:(brand+" "+model).trim();
+        }
+        marketName=name;
+        return name;
     }
     private static final int SIX_GHZ_NO=0, SIX_GHZ_UNVERIFIED=1, SIX_GHZ_CONFIRMED=2;
     private static final int WIFI_BAND_6_GHZ=8; // WifiScanner.WIFI_BAND_6_GHZ
@@ -915,6 +969,14 @@ public class MainActivity extends Activity {
         e.setBackground(roundRect(c.surface,dp(12),c.border)); e.setPadding(dp(14),dp(12),dp(14),dp(12));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(12);
         body.addView(e,lp); return e;
+    }
+    /**
+     * Rotação e mudança de tamanho de janela (tela dividida) não recriam a Activity (configChanges no manifesto):
+     * só redesenha a aba atual, mantendo página do roteador, calculadora HFC e última etiqueta lida.
+     */
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if(!busy) show(tab);
     }
     private void show(int index) {
         if (busy) { Toast.makeText(this,"Aguarde o teste atual terminar.",Toast.LENGTH_SHORT).show(); return; }

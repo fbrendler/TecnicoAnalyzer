@@ -16,7 +16,8 @@
     </queries>
     <!-- usesCleartextTraffic: páginas de configuração dos roteadores na rede local são HTTP (http://192.168.x.1). -->
     <application android:label="Técnico Analyzer" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="true" android:supportsRtl="true">
-        <activity android:name=".MainActivity" android:exported="true">
+        <!-- configChanges: girar o aparelho ou usar tela dividida não recria a tela (não perde página do roteador, HFC, etiqueta). -->
+        <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
