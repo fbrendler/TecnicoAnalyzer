@@ -1,0 +1,10 @@
+Técnico Analyzer — versão 0.33
+
+NOME DO APP
+• O nome antigo foi removido de todo o projeto: pasta, código, configurações, documentação e CI.
+• Novo identificador do app: br.com.brendler.tecnicoanalyzer.
+
+Observações
+• Por ser um novo identificador, o Android instala esta versão como um app separado. A versão anterior continua no aparelho até ser desinstalada; preferências (tema) e relatório não são transferidos.
+
+Versão Android: 0.33 (versionCode 24)

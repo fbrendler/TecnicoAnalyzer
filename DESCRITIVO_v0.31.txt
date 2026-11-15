@@ -1,0 +1,16 @@
+Técnico Analyzer — versão 0.31
+
+VARREDURA DE DISPOSITIVOS
+• Toque em um dispositivo encontrado na lista para abrir Detalhes do Dispositivo.
+• A tela mostra o endereço IP local, o tempo médio de ping e a perda de pacotes medida com quatro sondas.
+• A seção Bonjour procura serviços DNS-SD comuns e mostra nome e porta quando consegue associá-los ao IP selecionado.
+• “Escanear Portas” verifica portas TCP comuns e apresenta as respostas obtidas.
+• A tela permite voltar à lista e atualizar os dados com o gesto de puxar para baixo.
+
+Observações
+• A descoberta só alcança dispositivos e serviços que respondem na rede local. Isolamento entre clientes, firewall, VPN e filtros do roteador podem limitar os resultados.
+• “Sem resposta” e uma lista vazia não comprovam que o dispositivo esteja desligado ou que não tenha serviços.
+• A varredura de portas é limitada a portas TCP comuns e pode levar alguns segundos.
+• Bonjour verifica tipos de serviço comuns; serviços anunciados com outros tipos podem não aparecer.
+
+Versão Android: 0.31 (versionCode 22)

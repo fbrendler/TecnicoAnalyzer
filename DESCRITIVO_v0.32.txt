@@ -1,0 +1,26 @@
+Técnico Analyzer — versão 0.32
+
+NOVO NOME E VISUAL
+• O app passa a se chamar Técnico Analyzer, com ícone e logo novos.
+• Layout reorganizado em cartões, com tema claro e escuro. O botão no topo da tela alterna o tema; a escolha fica salva.
+• Navegação em uma linha no rodapé, com a aba ativa destacada em vermelho.
+• Nova tela Sobre (toque no logo ou em "Sobre o Técnico Analyzer"): versão, novidades, privacidade e permissões.
+
+VARREDURA DE DISPOSITIVOS
+• Identificação dos equipamentos por NetBIOS, UPnP e Bonjour: nome, fabricante, modelo e MAC quando o próprio equipamento anuncia.
+• Equipamentos que só respondem a UPnP ou Bonjour também entram na lista.
+• Fabricante pela OUI: apenas os 3 primeiros bytes do MAC são enviados ao macvendors.com. MAC aleatório é sinalizado.
+• Voltar do detalhe não refaz a varredura; puxe para baixo para varrer de novo.
+
+CORREÇÕES
+• Gateway correto em redes com IPv6; a latência do gateway voltou a ser medida.
+• Ping para endereços IPv6; teste de portas aceita faixas (ex.: 8000-8010) e mostra mensagens claras para entradas inválidas.
+• A busca Wi-Fi não bloqueia a troca de abas e avisa quando a localização do Android está desligada.
+• Leitura de fotos sem travar a tela; fotos temporárias são apagadas após a leitura.
+• O relatório não se perde ao girar a tela.
+
+Observações
+• O Android não permite que apps leiam a tabela ARP. O MAC só aparece quando o equipamento o anuncia; a maioria dos celulares usa MAC aleatório.
+• "Sem resposta" e lista vazia não comprovam que o dispositivo esteja desligado ou sem serviços.
+
+Versão Android: 0.32 (versionCode 23)

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fundo do ícone adaptativo: vinho escuro, combina com a borda vermelha da arte. -->
+    <color name="launcher_background">#2E0609</color>
+</resources>

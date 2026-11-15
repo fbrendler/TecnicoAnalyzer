@@ -1,0 +1,29 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'br.com.brendler.tecnicoanalyzer'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'br.com.brendler.tecnicoanalyzer'
+        minSdk 30
+        targetSdk 35
+        // Cada alteração: versionName +0.01 e versionCode +1 (registrar em CHANGELOG na MainActivity).
+        versionCode 27
+        versionName '0.36'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+// kotlin-stdlib 1.8+ já contém as classes de -jdk7/-jdk8; as versões 1.6.21 transitivas geram classes duplicadas.
+configurations.configureEach {
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}
+dependencies {
+    implementation 'androidx.core:core:1.15.0'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.mlkit:barcode-scanning:17.3.0'
+    testImplementation 'junit:junit:4.13.2'
+}

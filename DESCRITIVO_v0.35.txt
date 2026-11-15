@@ -1,0 +1,12 @@
+Técnico Analyzer — versão 0.35
+
+TESTE DE VELOCIDADE
+• O botão "Teste de velocidade (Speedtest)" na aba Início abre direto o app Speedtest by Ookla quando ele está instalado.
+• Sem o app instalado, o Técnico Analyzer oferece instalar pela Play Store ou fazer o teste no navegador.
+• Dica na tela: no Speedtest, toque no servidor e busque "Claro" para testar contra um servidor Claro Fibra (rede fixa) ou Claro Móvel.
+
+Observações
+• O teste é feito pelo app da Ookla; os resultados ainda não são importados para o Técnico Analyzer. Integrar o teste dentro do app exige a licença comercial do Speedtest SDK.
+• Na base pública do Speedtest não há servidores com o nome "Claro NXT"; os da Claro aparecem como "Claro Fibra" e "Claro Móvel".
+
+Versão Android: 0.35 (versionCode 26)

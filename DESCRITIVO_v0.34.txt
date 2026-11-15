@@ -1,0 +1,9 @@
+Técnico Analyzer — versão 0.34
+
+ABA INÍCIO
+• Removidos os botões "Compartilhar relatório de campo" e "Apagar relatório desta sessão", sem uso no momento.
+
+ABA TESTES
+• Latência de Rede: o Gateway passa a ser o primeiro da lista, antes de Google, Facebook e X.
+
+Versão Android: 0.34 (versionCode 25)

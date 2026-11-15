@@ -1,0 +1,7 @@
+Técnico Analyzer — versão 0.36
+
+ABA TESTES
+• "Teste de velocidade (Speedtest)" passa a ser o primeiro item da aba Testes, acima da Latência de Rede.
+• O botão saiu da aba Início para não ficar duplicado.
+
+Versão Android: 0.36 (versionCode 27)

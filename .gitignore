@@ -1,0 +1,10 @@
+.gradle/
+.idea/
+local.properties
+**/build/
+*.iml
+# Chaves de assinatura e pacotes gerados nunca vão para o repositório
+*.jks
+*.keystore
+*.apk
+*.aab

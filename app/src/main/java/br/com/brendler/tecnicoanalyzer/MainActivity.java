@@ -1,0 +1,1628 @@
+package br.com.brendler.tecnicoanalyzer;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.*;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.net.wifi.*;
+import android.os.*;
+import android.provider.*;
+import android.view.*;
+import android.widget.*;
+import androidx.core.content.FileProvider;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+import com.google.mlkit.vision.barcode.BarcodeScanning;
+import com.google.mlkit.vision.barcode.common.Barcode;
+import org.json.JSONObject;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Native experimental field toolkit. No generated or simulated network readings. */
+public class MainActivity extends Activity {
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    // Executores separados: a varredura da LAN (dezenas de segundos) não pode atrasar IP público, ping ou testes.
+    private final ExecutorService scanWorker = Executors.newSingleThreadExecutor();
+    private final ExecutorService images = Executors.newSingleThreadExecutor();
+    private final ExecutorService probes = Executors.newFixedThreadPool(16);
+    private final ExecutorService vendorWorker = Executors.newSingleThreadExecutor();
+    private final Map<String,String> vendorCache = new ConcurrentHashMap<>();
+    private final Set<String> vendorPending = ConcurrentHashMap.newKeySet();
+    private long lastVendorRequestAt = 0;
+    private final Set<java.lang.Process> processes = ConcurrentHashMap.newKeySet();
+    private final StringBuilder report = new StringBuilder();
+    private ConnectivityManager cm;
+    private WifiManager wm;
+    private LinearLayout page, body, deviceList;
+    private TextView result, publicIpv4Value, publicIpv6Value, deviceCount;
+    private androidx.swiperefreshlayout.widget.SwipeRefreshLayout pullRefresh;
+    private boolean deviceScanRunning=false;
+    private boolean deviceDetail=false;
+    private DeviceEntry selectedDevice;
+    // Identificação (NetBIOS/UPnP/Bonjour) da última varredura, por IP.
+    private final Map<String,DeviceInfo> deviceInfo = new ConcurrentHashMap<>();
+    private String lastScanOutput;
+    private boolean identifyingDevices=false;
+    private TextView deviceVendorValue;
+    private TextView deviceBonjourResults, devicePortResults;
+    private NsdManager nsdManager;
+    private NsdManager.DiscoveryListener activeBonjourListener;
+    private int bonjourToken=0;
+    private final Set<String> bonjourFound=ConcurrentHashMap.newKeySet();
+    private int publicAddressRequest = 0;
+    private int selectedWifiBand = 0;
+    private boolean wifiDetail = false;
+    private boolean wifiStandardsExpanded = true;
+    private boolean wifiAutoScanAttempted = false;
+    private int latencyRequest = 0;
+    private List<ScanResult> wifiNetworks = new ArrayList<>();
+    private Uri photo;
+    private String photoPath;
+    private boolean photoQr;
+    private BroadcastReceiver scanReceiver;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private Runnable scanTimeout;
+    private int tab = 0;
+    private boolean busy = false;
+    // Tema: claro/escuro escolhido pelo usuário (padrão: segue o sistema).
+    private Palette c = Palette.dark();
+    private SharedPreferences prefs;
+    private LinearLayout infoGroup;
+    private static final String REPORT_FILE = "report.txt";
+    private static final int PICK_TEXT = 11, PICK_QR = 12, PHOTO = 13, SAVE_WIFI = 14;
+    interface Job { String run() throws Exception; }
+    private static final class DeviceEntry {
+        final String address, evidence;
+        DeviceEntry(String address,String evidence) { this.address=address; this.evidence=evidence; }
+    }
+
+    @Override public void onCreate(Bundle state) {
+        prefs = getSharedPreferences("ui", MODE_PRIVATE);
+        c = resolvePalette();
+        setTheme(c.dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        super.onCreate(state);
+        cm = getSystemService(ConnectivityManager.class);
+        wm = (WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
+        int startTab=0;
+        if (state != null) {
+            photo = state.getParcelable("photo"); photoPath = state.getString("photoPath"); photoQr = state.getBoolean("qr");
+            startTab = state.getInt("tab", 0);
+            report.append(loadReport());
+        } else {
+            // Nova sessão: relatório e capturas da sessão anterior são descartados.
+            deleteFile(REPORT_FILE); clearCaptures();
+        }
+        // Mesmo comportamento edge-to-edge em Android 11–14 e 15+; os insets são aplicados em show().
+        getWindow().setDecorFitsSystemWindows(false);
+        show(startTab);
+        // Só depois de setContentView (em show) a janela tem DecorView; antes disso getInsetsController() lança NPE.
+        applySystemBars();
+    }
+
+    // ---------- Tema e componentes visuais ----------
+
+    private Palette resolvePalette() {
+        String mode=prefs.getString("theme","system");
+        boolean systemDark=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        return mode.equals("dark")||(mode.equals("system")&&systemDark)?Palette.dark():Palette.light();
+    }
+    private void toggleTheme() {
+        if(busy) { Toast.makeText(this,"Aguarde o teste atual terminar.",Toast.LENGTH_SHORT).show(); return; }
+        c=c.dark?Palette.light():Palette.dark();
+        prefs.edit().putString("theme",c.dark?"dark":"light").apply();
+        setTheme(c.dark?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
+        show(tab);
+        applySystemBars();
+    }
+    private void applySystemBars() {
+        getWindow().setStatusBarColor(c.bg);
+        getWindow().setNavigationBarColor(c.bg);
+        WindowInsetsController bars=getWindow().getInsetsController();
+        int lightBars=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        if(bars!=null) bars.setSystemBarsAppearance(c.dark?0:lightBars,lightBars);
+    }
+    /** Fundo arredondado com efeito de toque (ripple). fill/stroke TRANSPARENT = só o ripple. */
+    private android.graphics.drawable.Drawable pressable(int fill,int stroke,int radius) {
+        android.graphics.drawable.GradientDrawable mask=new android.graphics.drawable.GradientDrawable();
+        mask.setColor(Color.WHITE); mask.setCornerRadius(radius);
+        android.graphics.drawable.Drawable content=fill==Color.TRANSPARENT&&stroke==Color.TRANSPARENT?null:roundRect(fill,radius,stroke);
+        return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(c.ripple),content,mask);
+    }
+    private void styleButton(Button b,boolean primary) {
+        b.setAllCaps(false); b.setStateListAnimator(null); b.setElevation(0);
+        b.setTextSize(15); b.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
+        b.setTextColor(primary?c.onAccent:c.text);
+        b.setBackground(pressable(primary?c.accent:c.surface,primary?c.accent:c.border,dp(12)));
+        b.setMinHeight(dp(50)); b.setMinimumHeight(dp(50)); b.setPadding(dp(16),dp(8),dp(16),dp(8));
+    }
+    /** Destaca a ação principal da tela (botão vermelho). */
+    private Button primary(Button b) { styleButton(b,true); return b; }
+    private void addHeader(int index) {
+        LinearLayout header=new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(0,dp(2),0,dp(6));
+        android.widget.ImageView logo=new android.widget.ImageView(this); logo.setImageResource(R.drawable.app_logo);
+        logo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        logo.setContentDescription("Sobre o Técnico Analyzer"); logo.setOnClickListener(v->show(5));
+        header.addView(logo,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        LinearLayout brand=new LinearLayout(this); brand.setOrientation(LinearLayout.VERTICAL); brand.setPadding(dp(10),0,dp(8),0);
+        brand.setOnClickListener(v->show(5));
+        TextView appName=text("Técnico Analyzer",19); appName.setTypeface(null,android.graphics.Typeface.BOLD); appName.setPadding(0,0,0,0);
+        String appVersion="";
+        try { appVersion=getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
+        catch(PackageManager.NameNotFoundException ignored) { }
+        TextView tagline=text("Ferramentas de campo • v"+appVersion,12); tagline.setTextColor(c.textMuted); tagline.setPadding(0,0,0,0);
+        brand.addView(appName); brand.addView(tagline);
+        header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        TextView themeToggle=text(c.dark?"☾  Escuro":"☀  Claro",12);
+        themeToggle.setTypeface(null,android.graphics.Typeface.BOLD); themeToggle.setTextColor(c.textSecondary);
+        themeToggle.setPadding(dp(12),dp(7),dp(12),dp(7)); themeToggle.setBackground(pressable(c.surfaceAlt,c.border,dp(18)));
+        themeToggle.setContentDescription("Alternar tema claro ou escuro");
+        themeToggle.setOnClickListener(v->toggleTheme());
+        header.addView(themeToggle);
+        page.addView(header);
+        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre"};
+        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute e portas TCP","Dispositivos na rede local","QR Code Wi-Fi e leitura de texto","Versão, novidades e privacidade"};
+        TextView title=text(titles[index],26); title.setTypeface(null,android.graphics.Typeface.BOLD); title.setPadding(0,dp(8),0,0);
+        TextView subtitle=text(subtitles[index],13); subtitle.setTextColor(c.textSecondary); subtitle.setPadding(0,0,0,dp(8));
+        page.addView(title); page.addView(subtitle);
+    }
+    private void addBottomNav(int index) {
+        View line=new View(this); line.setBackgroundColor(c.divider);
+        page.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
+        LinearLayout nav=new LinearLayout(this); nav.setGravity(Gravity.CENTER_VERTICAL); nav.setPadding(0,dp(8),0,0);
+        String[] tabs={"Início","Wi-Fi","Testes","Varredura","Câmera"};
+        for(int i=0;i<tabs.length;i++) {
+            final int target=i; boolean selected=i==index;
+            TextView item=text(tabs[i],13); item.setGravity(Gravity.CENTER); item.setSingleLine(true);
+            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            item.setTypeface(null,selected?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
+            item.setTextColor(selected?c.onAccent:c.textSecondary);
+            item.setPadding(dp(4),dp(11),dp(4),dp(11));
+            item.setBackground(selected?pressable(c.accent,c.accent,dp(12)):pressable(Color.TRANSPARENT,Color.TRANSPARENT,dp(12)));
+            item.setOnClickListener(v->show(target));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1f); lp.setMargins(dp(2),0,dp(2),0);
+            nav.addView(item,lp);
+        }
+        page.addView(nav,new LinearLayout.LayoutParams(-1,-2));
+    }
+
+    // ---------- Speedtest (app oficial da Ookla) ----------
+
+    private static final String SPEEDTEST_PACKAGE="org.zwanoo.android.speedtest";
+    /** Abre o app Speedtest se instalado (visível via <queries> no manifesto); senão oferece instalar ou usar o site. */
+    private void openSpeedtest() {
+        Intent launch=getPackageManager().getLaunchIntentForPackage(SPEEDTEST_PACKAGE);
+        if(launch!=null) { startActivity(launch); return; }
+        new AlertDialog.Builder(this)
+            .setTitle("App Speedtest não encontrado")
+            .setMessage("Instale o Speedtest by Ookla para escolher um servidor Claro (Fibra ou Móvel), ou faça o teste no navegador.")
+            .setPositiveButton("Instalar",(d,w)->openExternal("market://details?id="+SPEEDTEST_PACKAGE,"https://play.google.com/store/apps/details?id="+SPEEDTEST_PACKAGE))
+            .setNegativeButton("Abrir no navegador",(d,w)->openExternal("https://www.speedtest.net/",null))
+            .setNeutralButton("Cancelar",null)
+            .show();
+    }
+    private void openExternal(String uri,String fallback) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(uri))); }
+        catch(ActivityNotFoundException e) {
+            if(fallback!=null) openExternal(fallback,null);
+            else Toast.makeText(this,"Nenhum app disponível para abrir o link.",Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // ---------- Sobre ----------
+
+    /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
+    private static final String[][] CHANGELOG = {
+        {"0.36",
+            "Teste de velocidade passa a ser o primeiro item da aba Testes (saiu da aba Início)."},
+        {"0.35",
+            "Teste de velocidade abre direto o app Speedtest by Ookla quando instalado; se não estiver, oferece instalar ou usar o site.\n"
+            + "Dica na tela para escolher um servidor Claro Fibra ou Claro Móvel no Speedtest."},
+        {"0.34",
+            "Removidos da aba Início os botões \"Compartilhar relatório de campo\" e \"Apagar relatório desta sessão\", sem uso no momento.\n"
+            + "Latência de Rede (aba Testes): o Gateway passa a ser o primeiro da lista."},
+        {"0.33",
+            "Nome antigo removido de todo o projeto; novo identificador do app: br.com.brendler.tecnicoanalyzer.\n"
+            + "Por ser um novo identificador, o Android instala esta versão como um app separado da anterior."},
+        {"0.32",
+            "Novo nome: Técnico Analyzer, com ícone e logo novos.\n"
+            + "Visual reorganizado com tema claro e escuro (botão no topo da tela).\n"
+            + "Tela Sobre com versão, novidades, privacidade e permissões.\n"
+            + "Varredura identifica equipamentos por NetBIOS, UPnP e Bonjour: nome, fabricante, modelo e MAC quando anunciados.\n"
+            + "Gateway correto em redes com IPv6; a latência do gateway voltou a ser medida.\n"
+            + "Ping para endereços IPv6; teste de portas aceita faixas como 8000-8010.\n"
+            + "A busca Wi-Fi não bloqueia mais a troca de abas e avisa quando a localização está desligada.\n"
+            + "Leitura de fotos sem travar a tela; fotos temporárias são apagadas após a leitura.\n"
+            + "O relatório não se perde ao girar a tela."},
+        {"0.31",
+            "Detalhes do dispositivo na varredura: IP, ping médio, perda de pacotes, serviços Bonjour e portas TCP comuns."}
+    };
+    private void bulletCard(String lines) {
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14),dp(8),dp(14),dp(8)); card.setBackground(roundRect(c.surface,dp(14),c.border));
+        for(String line:lines.split("\n")) {
+            LinearLayout row=new LinearLayout(this);
+            TextView dot=text("•",14); dot.setTextColor(c.accent); dot.setPadding(0,dp(5),dp(8),dp(5));
+            TextView value=text(line,14); value.setPadding(0,dp(5),0,dp(5)); value.setLineSpacing(dp(2),1f);
+            row.addView(dot); row.addView(value,new LinearLayout.LayoutParams(0,-2,1));
+            card.addView(row);
+        }
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(4); body.addView(card,lp);
+    }
+    private void addAboutUi() {
+        String versionName=""; long versionCode=0;
+        try {
+            android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);
+            versionName=info.versionName; versionCode=info.getLongVersionCode();
+        } catch(PackageManager.NameNotFoundException ignored) { }
+        LinearLayout hero=new LinearLayout(this); hero.setOrientation(LinearLayout.VERTICAL); hero.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.setPadding(dp(20),dp(20),dp(20),dp(16)); hero.setBackground(roundRect(c.surface,dp(16),c.border));
+        android.widget.ImageView logo=new android.widget.ImageView(this); logo.setImageResource(R.drawable.app_logo);
+        logo.setContentDescription("Logo do Técnico Analyzer");
+        hero.addView(logo,new LinearLayout.LayoutParams(dp(132),dp(132)));
+        TextView name=text("Técnico Analyzer",22); name.setTypeface(null,android.graphics.Typeface.BOLD); name.setGravity(Gravity.CENTER); hero.addView(name);
+        TextView version=text("Versão "+versionName+" • build "+versionCode,13); version.setTextColor(c.accent);
+        version.setTypeface(null,android.graphics.Typeface.BOLD); version.setGravity(Gravity.CENTER); version.setPadding(0,0,0,dp(4)); hero.addView(version);
+        TextView description=text("Ferramentas de campo para técnicos de telecomunicações: diagnóstico de Wi-Fi, testes de rede, "
+            +"varredura da rede local e leitura de QR Code e etiquetas. Nenhuma medição é simulada.",14);
+        description.setTextColor(c.textSecondary); description.setGravity(Gravity.CENTER); hero.addView(description);
+        body.addView(hero,new LinearLayout.LayoutParams(-1,-2));
+
+        section("Novidades da versão "+CHANGELOG[0][0]);
+        bulletCard(CHANGELOG[0][1]);
+        section("Privacidade");
+        bulletCard("Sem conta, sem anúncios e sem telemetria própria.\n"
+            +"IP público consultado em api4.ipify.org e api6.ipify.org ao abrir a aba Início.\n"
+            +"Fabricante pela OUI: apenas os 3 primeiros bytes do MAC ou BSSID são enviados ao macvendors.com.\n"
+            +"O teste de velocidade abre o app ou o site da Ookla, que têm política própria.\n"
+            +"Fotos são lidas no aparelho (ML Kit) e as tiradas pelo app são apagadas após a leitura.\n"
+            +"Os resultados dos testes ficam só no aparelho e são descartados ao abrir o app de novo.");
+        section("Permissões");
+        bulletCard("Localização e Dispositivos Wi-Fi próximos: exigidas pelo Android para mostrar SSID, BSSID e buscar redes.\n"
+            +"Internet e estado da rede: testes, varredura e consultas descritas acima.\n"
+            +"Câmera: não é pedida; a foto é tirada pelo app de câmera do próprio aparelho.");
+        if(CHANGELOG.length>1) {
+            section("Versões anteriores");
+            for(int i=1;i<CHANGELOG.length;i++) {
+                TextView label=text("Versão "+CHANGELOG[i][0],14); label.setTypeface(null,android.graphics.Typeface.BOLD); label.setPadding(dp(4),dp(4),0,dp(4));
+                body.addView(label);
+                bulletCard(CHANGELOG[i][1]);
+            }
+        }
+        section("Informações");
+        infoRow("Desenvolvimento","Brendler");
+        infoRow("Pacote",getPackageName());
+        infoRow("Android do aparelho",Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")");
+        button("‹  Voltar ao início",()->show(0));
+    }
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putParcelable("photo", photo); out.putString("photoPath", photoPath); out.putBoolean("qr",photoQr);
+        out.putInt("tab", tab);
+        // O relatório (até 100 mil caracteres) vai para arquivo privado: no Bundle causaria TransactionTooLargeException.
+        saveReport();
+    }
+    private void saveReport() {
+        try(FileOutputStream out=openFileOutput(REPORT_FILE,MODE_PRIVATE)) { out.write(report.toString().getBytes(StandardCharsets.UTF_8)); }
+        catch(IOException ignored) { }
+    }
+    private String loadReport() {
+        try(FileInputStream in=openFileInput(REPORT_FILE); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
+            byte[] b=new byte[8192]; int n; while((n=in.read(b))!=-1) out.write(b,0,n);
+            return out.toString(StandardCharsets.UTF_8.name());
+        } catch(IOException e) { return ""; }
+    }
+    private void clearCaptures() {
+        File[] files=new File(getCacheDir(),"captures").listFiles();
+        if(files!=null) for(File f:files) deleteQuietly(f.getAbsolutePath());
+    }
+    private static void deleteQuietly(String path) {
+        if(path!=null) { File f=new File(path); if(f.exists()&&!f.delete()) f.deleteOnExit(); }
+    }
+    private void deletePhoto() { deleteQuietly(photoPath); photoPath=null; photo=null; }
+    private int dp(int n) { return (int)(getResources().getDisplayMetrics().density*n); }
+    private TextView text(String s, int size) {
+        TextView t = new TextView(this); t.setText(s); t.setTextSize(size);
+        t.setTextColor(c.text); t.setPadding(0,dp(7),0,dp(7)); return t;
+    }
+    /** Texto de apoio (avisos, limitações): menor e em cinza para não competir com os dados. */
+    private void note(String s) { TextView t=text(s,13); t.setTextColor(c.textSecondary); t.setLineSpacing(dp(2),1f); body.addView(t); }
+    private void section(String title) {
+        TextView heading=text(title,12); heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        heading.setAllCaps(true); heading.setLetterSpacing(0.08f); heading.setTextColor(c.textMuted);
+        heading.setPadding(dp(4),dp(18),dp(4),dp(6));
+        body.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+    }
+    /** Linhas consecutivas ficam no mesmo cartão; qualquer outro elemento entre elas inicia um cartão novo. */
+    private TextView infoRow(String label,String value) {
+        if(infoGroup==null||body.getChildCount()==0||body.getChildAt(body.getChildCount()-1)!=infoGroup) {
+            infoGroup=new LinearLayout(this); infoGroup.setOrientation(LinearLayout.VERTICAL);
+            infoGroup.setBackground(roundRect(c.surface,dp(14),c.border));
+            LinearLayout.LayoutParams glp=new LinearLayout.LayoutParams(-1,-2); glp.bottomMargin=dp(4);
+            body.addView(infoGroup,glp);
+        } else {
+            View line=new View(this); line.setBackgroundColor(c.divider);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1)); lp.leftMargin=dp(14); lp.rightMargin=dp(14);
+            infoGroup.addView(line,lp);
+        }
+        LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(14),dp(8),dp(14),dp(8));
+        TextView name=text(label,14); name.setTextColor(c.textSecondary); name.setPadding(0,0,dp(10),0); row.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        TextView data=text(value,15); data.setGravity(Gravity.END|Gravity.CENTER_VERTICAL); data.setMaxWidth(dp(230));
+        data.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)); data.setTextIsSelectable(true);
+        row.addView(data,new LinearLayout.LayoutParams(-2,-2)); infoGroup.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        return data;
+    }
+    private void wifiCard(String title,String[][] metrics) {
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(14),dp(12),dp(14),dp(12));
+        android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();
+        background.setColor(c.surface); background.setCornerRadius(dp(14)); background.setStroke(dp(1),c.border); card.setBackground(background);
+        TextView heading=text(title,18); heading.setTypeface(null,android.graphics.Typeface.BOLD); card.addView(heading);
+        LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+        for(String[] metric:metrics) {
+            LinearLayout item=new LinearLayout(this); item.setOrientation(LinearLayout.VERTICAL);
+            TextView label=text(metric[0],13); label.setTextColor(c.textSecondary);
+            TextView value=text(metric[1],15); value.setTextColor(title.equals("Saúde do Canal")?c.warn:c.text);
+            item.addView(label); item.addView(value); row.addView(item,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        card.addView(row); LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(10); body.addView(card,lp);
+    }
+    private String wifiBand(int frequency) {
+        if(frequency>=5925&&frequency<=7125) return "6 GHz";
+        if(frequency>=4900&&frequency<5925) return "5 GHz";
+        if(frequency>=2400&&frequency<=2500) return "2,4 GHz";
+        return "Indisponível";
+    }
+    private String wifiStandard(WifiInfo info) {
+        return switch(info.getWifiStandard()) {
+            case ScanResult.WIFI_STANDARD_LEGACY -> "Wi-Fi 1, 2, 3";
+            case ScanResult.WIFI_STANDARD_11N -> "Wi-Fi 4";
+            case ScanResult.WIFI_STANDARD_11AC -> "Wi-Fi 5";
+            case ScanResult.WIFI_STANDARD_11AX -> bandOf(info.getFrequency())==3?"Wi-Fi 6E":"Wi-Fi 6";
+            case ScanResult.WIFI_STANDARD_11AD -> "Wi-Fi 60 GHz (802.11ad)";
+            case ScanResult.WIFI_STANDARD_11BE -> "Wi-Fi 7";
+            default -> "Não informado";
+        };
+    }
+    @SuppressWarnings("deprecation") private String connectedChannelWidth(WifiInfo info) {
+        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED||info.getBSSID()==null) return "Não informado";
+        try {
+            for(ScanResult scan:wm.getScanResults()) if(info.getBSSID().equalsIgnoreCase(scan.BSSID)) {
+                String channelWidth=width(scan.channelWidth);
+                return channelWidth.equals("?")?"Não informado":channelWidth+" MHz";
+            }
+        } catch(SecurityException ignored) { }
+        return "Não informado";
+    }
+    private int bandOf(int frequency) {
+        if(frequency>=5925&&frequency<=7125) return 3;
+        if(frequency>=4900&&frequency<5925) return 2;
+        if(frequency>=2400&&frequency<=2500) return 1;
+        return 0;
+    }
+    private String bandName(int band) { return band==1?"2,4 GHz":band==2?"5 GHz":band==3?"6 GHz":"Todas"; }
+    private String cleanSsid(String value) {
+        if(value==null) return "";
+        return value.length()>=2&&value.charAt(0)=='"'&&value.charAt(value.length()-1)=='"'?value.substring(1,value.length()-1):value;
+    }
+    @SuppressWarnings("deprecation") private void loadWifiScanCache() {
+        try { if(wm!=null&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED) wifiNetworks=new ArrayList<>(wm.getScanResults()); }
+        catch(SecurityException ignored) { wifiNetworks=new ArrayList<>(); }
+    }
+    private long maxCpuClockKHz() {
+        long max=0;
+        File cpuRoot=new File("/sys/devices/system/cpu");
+        File[] cpuDirs=cpuRoot.listFiles();
+        if(cpuDirs!=null) for(File cpuDir:cpuDirs) {
+            if(cpuDir.getName().matches("cpu[0-9]+"))
+                max=Math.max(max,readCpuClockFile(new File(cpuDir,"cpufreq/cpuinfo_max_freq")));
+        }
+        File policyRoot=new File(cpuRoot,"cpufreq");
+        File[] policies=policyRoot.listFiles();
+        if(policies!=null) for(File policy:policies) {
+            if(policy.getName().matches("policy[0-9]+"))
+                max=Math.max(max,readCpuClockFile(new File(policy,"cpuinfo_max_freq")));
+        }
+        return max;
+    }
+    private long readCpuClockFile(File file) {
+        try(BufferedReader reader=new BufferedReader(new FileReader(file))) {
+            return Long.parseLong(reader.readLine().trim());
+        } catch(Exception ignored) { return 0; }
+    }
+    private String cpuClockText() {
+        long khz=maxCpuClockKHz();
+        return khz>0?String.format(Locale.getDefault(),"até %.1f GHz",khz/1_000_000.0):"Não informado pelo sistema";
+    }
+    private void addDeviceInfo() {
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12),dp(8),dp(12),dp(8));
+        card.setBackground(roundRect(c.surface,dp(14),c.border));
+        TextView heading=text("Informações do dispositivo",18);
+        heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        heading.setTextColor(c.text);
+        card.addView(heading);
+
+        ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();
+        ((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(memory);
+        String cpu=Build.VERSION.SDK_INT>=31&&!Build.SOC_MODEL.isBlank()?Build.SOC_MODEL:Build.HARDWARE;
+        String[][] details={
+            {"▤","RAM",android.text.format.Formatter.formatShortFileSize(this,memory.totalMem)},
+            {"▦","CPU",cpu+"\n"+Runtime.getRuntime().availableProcessors()+" núcleos • "+cpuClockText()},
+            {"▣","Modelo",Build.MODEL},
+            {"◉","Marca",Build.MANUFACTURER},
+            {"◉","Android",Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")"}
+        };
+        for(String[] detail:details) {
+            LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView icon=text(detail[0],22); icon.setGravity(Gravity.CENTER);
+            icon.setTextColor(c.accent);
+            row.addView(icon,new LinearLayout.LayoutParams(dp(34),-2));
+            LinearLayout content=new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL);
+            TextView label=text(detail[1],12); label.setTextColor(c.textSecondary);
+            label.setPadding(0,dp(2),0,0);
+            TextView value=text(detail[2],15); value.setTextColor(c.text);
+            value.setTypeface(null,android.graphics.Typeface.BOLD);
+            value.setMaxLines(detail[1].equals("CPU")?3:2);
+            value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            content.addView(label); content.addView(value);
+            row.addView(content,new LinearLayout.LayoutParams(0,-2,1));
+            card.addView(row);
+        }
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8); body.addView(card,lp);
+    }
+    private void addWifiStandards() {
+        LinearLayout card=new LinearLayout(this); card.setOrientation(1);
+        card.setPadding(dp(12),dp(6),dp(12),dp(6));
+        card.setBackground(roundRect(c.surface,dp(14),c.border));
+        LinearLayout header=new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title=text("Suporte a padrões Wi-Fi",18); title.setTextColor(c.text); title.setTypeface(null,android.graphics.Typeface.BOLD);
+        TextView arrow=text(wifiStandardsExpanded?"⌃":"⌄",20); arrow.setGravity(Gravity.END);
+        header.addView(title,new LinearLayout.LayoutParams(0,-2,1)); header.addView(arrow);
+        header.setOnClickListener(v->{wifiStandardsExpanded=!wifiStandardsExpanded;show(1);});
+        card.addView(header);
+        if(wifiStandardsExpanded) {
+            boolean band24=false,band5=false,band6=false;
+            boolean legacy=false,n=false,ac=false,ax=false,be=false;
+            try {
+                if(wm!=null) {
+                    band24=Build.VERSION.SDK_INT<31||wm.is24GHzBandSupported();
+                    band5=wm.is5GHzBandSupported();
+                    band6=wm.is6GHzBandSupported();
+                    legacy=wm.isWifiStandardSupported(ScanResult.WIFI_STANDARD_LEGACY);
+                    n=wm.isWifiStandardSupported(ScanResult.WIFI_STANDARD_11N);
+                    ac=wm.isWifiStandardSupported(ScanResult.WIFI_STANDARD_11AC);
+                    ax=wm.isWifiStandardSupported(ScanResult.WIFI_STANDARD_11AX);
+                    be=wm.isWifiStandardSupported(ScanResult.WIFI_STANDARD_11BE);
+                }
+            } catch(RuntimeException ignored) { }
+            String[] generations={"Wi-Fi 1, 2, 3","Wi-Fi 4","Wi-Fi 5","Wi-Fi 6","Wi-Fi 6E","Wi-Fi 7"};
+            String[] standards={"802.11a,b,g","802.11n","802.11ac","802.11ax","802.11ax","802.11be"};
+            String[] bands={
+                legacyBandText(band24,band5),
+                bandText(band24,band5,false),
+                bandText(false,band5,false),
+                bandText(band24,band5,false),
+                band6?"6 GHz (estendido)":"6 GHz (estendido)",
+                "2,4/5/6 GHz"
+            };
+            boolean[] supported={
+                legacy&&(band24||band5),
+                n&&(band24||band5),
+                ac&&band5,
+                ax&&(band24||band5),
+                ax&&band6,
+                be&&(band24||band5||band6)
+            };
+            for(int i=0;i<generations.length;i++) {
+                LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0,dp(3),0,dp(3));
+                TextView generation=text(generations[i],13); generation.setTextColor(c.text);
+                TextView standard=text(standards[i],13); standard.setTextColor(c.text);
+                TextView band=text(bands[i],12); band.setGravity(Gravity.END); band.setTextColor(c.textSecondary);
+                TextView mark=text(supported[i]?"✓":"×",16); mark.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+                mark.setTextColor(supported[i]?c.good:c.bad);
+                row.addView(generation,new LinearLayout.LayoutParams(dp(92),-2));
+                row.addView(standard,new LinearLayout.LayoutParams(0,-2,1));
+                row.addView(band,new LinearLayout.LayoutParams(dp(103),-2));
+                row.addView(mark,new LinearLayout.LayoutParams(dp(22),-2));
+                card.addView(row);
+            }
+            TextView note=text("Dados fornecidos pelo Android e pelo firmware Wi-Fi. O fabricante pode não informar corretamente todas as capacidades.",12);
+            note.setTextColor(c.textMuted); card.addView(note);
+        }
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8); body.addView(card,lp);
+    }
+    private String legacyBandText(boolean band24,boolean band5) {
+        if(band5&&band24) return "5/2,4 GHz";
+        if(band5) return "5 GHz";
+        if(band24) return "2,4 GHz";
+        return "5/2,4 GHz";
+    }
+    private String bandText(boolean band24,boolean band5,boolean band6) {
+        ArrayList<String> bands=new ArrayList<>();
+        if(band24) bands.add("2,4");
+        if(band5) bands.add("5");
+        if(band6) bands.add("6");
+        return bands.isEmpty()?"—":String.join("/",bands)+" GHz";
+    }
+    private void addWifiBandFilters() {
+        LinearLayout filters=new LinearLayout(this); filters.setGravity(Gravity.CENTER_VERTICAL);
+        String[] labels={"Todos","2,4 GHz","5 GHz","6 GHz"};
+        for(int i=0;i<labels.length;i++) {
+            final int band=i; int count=0;
+            for(ScanResult network:wifiNetworks) if(i==0||bandOf(network.frequency)==i) count++;
+            TextView chip=text(labels[i]+" ("+count+")",14); chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(10),dp(4),dp(10),dp(4));
+            android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+            boolean chipSelected=i==selectedWifiBand;
+            bg.setColor(chipSelected?c.accentSoft:c.surface); bg.setCornerRadius(dp(16));
+            bg.setStroke(dp(1),chipSelected?c.accent:c.border);
+            chip.setBackground(bg); chip.setTextColor(chipSelected?c.accent:c.textSecondary);
+            chip.setTypeface(null,chipSelected?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
+            chip.setPadding(dp(12),dp(6),dp(12),dp(6));
+            chip.setOnClickListener(v->{selectedWifiBand=band;show(1);});
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2); lp.setMargins(0,dp(4),dp(8),dp(8)); filters.addView(chip,lp);
+        }
+        body.addView(filters);
+    }
+    private void addSpectrumPanel(WifiInfo connected) {
+        int band=selectedWifiBand==0?bandOf(connected==null?0:connected.getFrequency()):selectedWifiBand;
+        if(band==0) band=2;
+        String ssid=connected==null||connected.getSSID()==null?"Sem conexão":connected.getSSID().replace("\\\"","");
+        ssid=cleanSsid(ssid);
+        int connectedChannel=connected==null?-1:channel(connected.getFrequency());
+        LinearLayout card=new LinearLayout(this); card.setOrientation(1); card.setPadding(dp(14),dp(12),dp(14),dp(12));
+        card.setBackground(roundRect(c.surface,dp(14),c.border));
+        LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView heading=text("Espectro",19); heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        TextView bandText=text(bandName(band),16); bandText.setGravity(Gravity.END);
+        top.addView(heading,new LinearLayout.LayoutParams(0,-2,1)); top.addView(bandText); card.addView(top);
+        SpectrumView chart=new SpectrumView(band); card.addView(chart,new LinearLayout.LayoutParams(-1,dp(220)));
+        LinearLayout connectedRow=new LinearLayout(this); connectedRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView network=text("●  "+ssid+(connectedChannel>0?"  •  Canal "+connectedChannel:""),15);
+        network.setMaxLines(2); network.setTextColor(c.link);
+        TextView signal=text(connected==null?"—":connected.getRssi()+" dBm",17); signal.setGravity(Gravity.END);
+        signal.setTextColor(signalColor(connected==null?-100:connected.getRssi()));
+        connectedRow.addView(network,new LinearLayout.LayoutParams(0,-2,1)); connectedRow.addView(signal);
+        card.addView(connectedRow);
+        if(connected!=null) {
+            int channelWidth=20;
+            for(ScanResult ap:wifiNetworks) if(connected.getBSSID()!=null&&connected.getBSSID().equalsIgnoreCase(ap.BSSID)) {
+                String announced=width(ap.channelWidth);
+                if(!announced.equals("?")) try { channelWidth=Integer.parseInt(announced.split("\\+")[0]); } catch(NumberFormatException ignored) { }
+                break;
+            }
+            LinearLayout metrics=new LinearLayout(this); metrics.setPadding(0,dp(6),0,0);
+            String[][] values={{"Banda",wifiBand(connected.getFrequency())+" ("+channelWidth+" MHz)"},{"Sinal",connected.getRssi()+" dBm"},{"Velocidade PHY","↓ "+connected.getRxLinkSpeedMbps()+" ↑ "+connected.getTxLinkSpeedMbps()+" Mbps"}};
+            for(String[] metric:values) {
+                LinearLayout item=new LinearLayout(this); item.setOrientation(1);
+                TextView label=text(metric[0],12); label.setTextColor(c.textSecondary);
+                TextView value=text(metric[1],14); value.setTextColor(metric[0].equals("Sinal")?signalColor(connected.getRssi()):c.text); value.setMaxLines(2);
+                item.addView(label); item.addView(value); metrics.addView(item,new LinearLayout.LayoutParams(0,-2,1));
+            }
+            card.addView(metrics);
+        }
+        if(connected!=null) {
+            card.setClickable(true);
+            card.setFocusable(true);
+            card.setOnClickListener(v->{wifiDetail=true;show(1);});
+        }
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(10); body.addView(card,lp);
+    }
+    @SuppressWarnings("deprecation") private void addWifiDetails(WifiInfo connected) {
+        button("‹  Voltar para o espectro",()->{wifiDetail=false;show(1);});
+        if(connected==null) { note("Não há uma conexão Wi-Fi ativa."); return; }
+        String ssid=connected.getSSID()==null?"<SSID indisponível>":connected.getSSID().replace("\\\"","");
+        ssid=cleanSsid(ssid);
+        int frequency=connected.getFrequency(), primaryChannel=channel(frequency);
+        ScanResult current=null;
+        for(ScanResult ap:wifiNetworks) if(connected.getBSSID()!=null&&connected.getBSSID().equalsIgnoreCase(ap.BSSID)) {current=ap;break;}
+        section("REDE CONECTADA");
+        TextView heading=text(ssid,23); heading.setTypeface(null,android.graphics.Typeface.BOLD); body.addView(heading);
+        infoRow("Banda",wifiBand(frequency));
+        infoRow("Frequência",frequency>0?frequency+" MHz":"Não informada");
+        infoRow("Canal",primaryChannel>0?String.valueOf(primaryChannel):"Não informado");
+        infoRow("Largura do canal",current==null?"Não informada":width(current.channelWidth)+" MHz");
+        infoRow("Sinal",connected.getRssi()+" dBm");
+        infoRow("BSSID / MAC do ponto de acesso",connected.getBSSID()==null?"Não informado":connected.getBSSID());
+        infoRow("Segurança",current==null?"Não informada":current.capabilities);
+        infoRow("Padrão Wi-Fi",wifiStandard(connected));
+        infoRow("PHY de recepção",connected.getRxLinkSpeedMbps()+" Mbps");
+        infoRow("PHY de transmissão",connected.getTxLinkSpeedMbps()+" Mbps");
+        section("PONTOS DE ACESSO • 2,4 / 5 / 6 GHz");
+        note("Rádios agrupados pelo prefixo BSSID; o SSID também é usado para encontrar bandas com nomes diferentes. O modelo exato pode não ser identificável.");
+        note("Fabricante consultado pela OUI: são enviados apenas os 3 primeiros bytes do BSSID.");
+        String connectedFamily=bssidFamily(connected.getBSSID());
+        LinkedHashMap<String,List<ScanResult>> relatedGroups=new LinkedHashMap<>();
+        for(ScanResult ap:wifiNetworks) {
+            boolean sameFamily=connectedFamily!=null&&connectedFamily.equals(bssidFamily(ap.BSSID));
+            boolean sameSsid=ap.SSID!=null&&ap.SSID.equals(ssid);
+            if(!sameFamily&&!sameSsid) continue;
+            String family=bssidFamily(ap.BSSID);
+            String key=family==null?"ssid:"+cleanSsid(ap.SSID):"bssid:"+family;
+            relatedGroups.computeIfAbsent(key,k->new ArrayList<>()).add(ap);
+        }
+        if(relatedGroups.isEmpty()) { note("Nenhum ponto relacionado apareceu na varredura do Android."); return; }
+        for(List<ScanResult> group:relatedGroups.values()) {
+            Collections.sort(group,(a,b)->bandOf(a.frequency)==bandOf(b.frequency)?Integer.compare(b.level,a.level):Integer.compare(bandOf(a.frequency),bandOf(b.frequency)));
+            String groupSsid=group.get(0).SSID==null||group.get(0).SSID.isEmpty()?ssid:cleanSsid(group.get(0).SSID);
+            addAccessPointGroup(groupSsid,group,connected);
+        }
+    }
+    private android.graphics.drawable.GradientDrawable roundRect(int color,int radius,int stroke) {
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(color); bg.setCornerRadius(radius); bg.setStroke(dp(1),stroke); return bg;
+    }
+    private int signalColor(int rssi) {
+        return rssi>=-60?c.good:rssi>=-75?c.warn:c.bad;
+    }
+    private String bssidFamily(String bssid) {
+        if(bssid==null) return null;
+        String[] parts=bssid.split(":");
+        if(parts.length<5) return null;
+        return String.join(":",Arrays.copyOf(parts,5)).toUpperCase(Locale.ROOT);
+    }
+    private String ouiPrefix(String bssid) {
+        if(bssid==null) return null;
+        String[] parts=bssid.split(":");
+        if(parts.length<3) return null;
+        return String.join(":",Arrays.copyOf(parts,3)).toUpperCase(Locale.ROOT);
+    }
+    private String manufacturerFor(String bssid) {
+        String oui=ouiPrefix(bssid);
+        if(oui==null) return "Não identificado";
+        String cached=vendorCache.get(oui);
+        if(cached!=null) return cached;
+        if(vendorPending.add(oui)) vendorWorker.execute(()-> {
+            String vendor="Consulta indisponível";
+            try {
+                long delay=1000-(SystemClock.elapsedRealtime()-lastVendorRequestAt);
+                if(delay>0) Thread.sleep(delay);
+                lastVendorRequestAt=SystemClock.elapsedRealtime();
+                String response=fetch("https://api.macvendors.com/"+oui.replace(":","%3A")).trim();
+                if(!response.isEmpty()) vendor=response;
+            } catch(Exception error) {
+                if(error.getMessage()!=null&&error.getMessage().contains("HTTP 404")) vendor="Não registrado";
+            }
+            vendorCache.put(oui,vendor);
+            vendorPending.remove(oui);
+            runOnUiThread(()->{
+                if(isDestroyed()) return;
+                if(tab==1&&wifiDetail) show(1);
+                else if(tab==3) refreshDeviceVendors();
+            });
+        });
+        return vendorPending.contains(oui)?"Consultando…":"Não identificado";
+    }
+    private void addAccessPointGroup(String ssid,List<ScanResult> accessPoints,WifiInfo connected) {
+        LinearLayout card=new LinearLayout(this); card.setOrientation(1);
+        card.setPadding(dp(12),dp(6),dp(12),dp(6));
+        card.setBackground(roundRect(c.surface,dp(14),c.border));
+        LinearLayout headingRow=new LinearLayout(this); headingRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView icon=text("◉",24); icon.setTextColor(c.accent);
+        TextView name=text(ssid,18); name.setMaxLines(1); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        headingRow.addView(icon); headingRow.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        TextView count=text(accessPoints.size()+" "+(accessPoints.size()==1?"rádio":"rádios"),12);
+        count.setTextColor(c.textMuted); headingRow.addView(count); card.addView(headingRow);
+        TextView vendor=text("Fabricante: "+manufacturerFor(accessPoints.get(0).BSSID),13);
+        vendor.setTextColor(c.link); vendor.setPadding(dp(34),0,0,dp(3)); card.addView(vendor);
+        for(int index=0;index<accessPoints.size();index++) {
+            ScanResult ap=accessPoints.get(index);
+            boolean active=connected!=null&&connected.getBSSID()!=null&&connected.getBSSID().equalsIgnoreCase(ap.BSSID);
+            LinearLayout apRow=new LinearLayout(this); apRow.setOrientation(1);
+            apRow.setPadding(dp(34),dp(3),dp(4),dp(7));
+            LinearLayout details=new LinearLayout(this); details.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout left=new LinearLayout(this); left.setOrientation(1);
+            LinearLayout bandRow=new LinearLayout(this); bandRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView band=text(bandName(bandOf(ap.frequency)),15); bandRow.addView(band);
+            if(active) {
+                TextView badge=text("CONECTADO",11); badge.setTypeface(null,android.graphics.Typeface.BOLD);
+                badge.setTextColor(c.good); badge.setPadding(dp(5),0,0,0); bandRow.addView(badge);
+            }
+            left.addView(bandRow);
+            TextView mac=text(ap.BSSID==null?"MAC indisponível":ap.BSSID,13); mac.setTextColor(c.textSecondary); left.addView(mac);
+            if(ap.SSID!=null&&!cleanSsid(ap.SSID).equals(ssid)) {
+                TextView alternate=text("SSID: "+cleanSsid(ap.SSID),12); alternate.setTextColor(c.textMuted); left.addView(alternate);
+            }
+            LinearLayout right=new LinearLayout(this); right.setOrientation(1); right.setGravity(Gravity.END);
+            TextView rssi=text(ap.level+" dBm",17); rssi.setGravity(Gravity.END); rssi.setTextColor(signalColor(ap.level)); right.addView(rssi);
+            TextView channelInfo=text("Canal "+channel(ap.frequency)+" ("+width(ap.channelWidth)+" MHz)",13);
+            channelInfo.setTextColor(c.textSecondary); right.addView(channelInfo);
+            details.addView(left,new LinearLayout.LayoutParams(0,-2,1)); details.addView(right); apRow.addView(details);
+            float strength=Math.max(0.06f,Math.min(1f,(ap.level+100f)/70f));
+            LinearLayout meter=new LinearLayout(this); meter.setOrientation(LinearLayout.HORIZONTAL);
+            meter.setBackground(roundRect(c.surfaceAlt,dp(4),c.surfaceAlt));
+            View fill=new View(this); fill.setBackground(roundRect(signalColor(ap.level),dp(4),signalColor(ap.level)));
+            meter.addView(fill,new LinearLayout.LayoutParams(0,dp(5),strength));
+            meter.addView(new View(this),new LinearLayout.LayoutParams(0,dp(5),1f-strength));
+            LinearLayout.LayoutParams meterLp=new LinearLayout.LayoutParams(-1,dp(5)); meterLp.topMargin=dp(5); apRow.addView(meter,meterLp);
+            card.addView(apRow);
+            if(index<accessPoints.size()-1) {
+                View divider=new View(this); divider.setBackgroundColor(c.divider);
+                LinearLayout.LayoutParams dividerLp=new LinearLayout.LayoutParams(-1,dp(1)); dividerLp.topMargin=dp(2); card.addView(divider,dividerLp);
+            }
+        }
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(10); body.addView(card,lp);
+    }
+    private int strongestSignal(List<ScanResult> accessPoints) {
+        int strongest=-127;
+        for(ScanResult ap:accessPoints) strongest=Math.max(strongest,ap.level);
+        return strongest;
+    }
+    private void addWifiScanList(WifiInfo connected) {
+        TextView label=text("Redes próximas",19); label.setTypeface(null,android.graphics.Typeface.BOLD); body.addView(label);
+        LinkedHashMap<String,List<ScanResult>> bySsid=new LinkedHashMap<>();
+        for(ScanResult ap:wifiNetworks) {
+            if(selectedWifiBand!=0&&bandOf(ap.frequency)!=selectedWifiBand) continue;
+            String ssid=ap.SSID==null?"":cleanSsid(ap.SSID);
+            String key=ssid.isEmpty()?"<oculto>:"+String.valueOf(ap.BSSID):ssid;
+            bySsid.computeIfAbsent(key,k->new ArrayList<>()).add(ap);
+        }
+        if(bySsid.isEmpty()) { note("Nenhuma rede retornada pelo Android. Verifique a permissão de localização e se o Wi-Fi está ligado."); return; }
+        List<List<ScanResult>> groups=new ArrayList<>(bySsid.values());
+        for(List<ScanResult> group:groups)
+            Collections.sort(group,(a,b)->bandOf(a.frequency)==bandOf(b.frequency)?Integer.compare(b.level,a.level):Integer.compare(bandOf(a.frequency),bandOf(b.frequency)));
+        Collections.sort(groups,(a,b)->Integer.compare(strongestSignal(b),strongestSignal(a)));
+        for(List<ScanResult> group:groups) {
+            ScanResult strongest=group.get(0);
+            boolean active=connected!=null&&connected.getBSSID()!=null&&group.stream().anyMatch(ap->connected.getBSSID().equalsIgnoreCase(ap.BSSID));
+            String ssid=strongest.SSID==null||strongest.SSID.isEmpty()?"<oculto>":cleanSsid(strongest.SSID);
+            LinearLayout card=new LinearLayout(this); card.setOrientation(1); card.setPadding(dp(12),dp(8),dp(12),dp(8));
+            card.setBackground(roundRect(c.surface,dp(14),c.border));
+            LinearLayout heading=new LinearLayout(this); heading.setGravity(Gravity.CENTER_VERTICAL);
+            TextView dot=text("●",15); dot.setTextColor(signalColor(strongestSignal(group)));
+            TextView network=text(ssid+(active?"  •  CONECTADO":""),15); network.setMaxLines(1); network.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            heading.addView(dot); heading.addView(network,new LinearLayout.LayoutParams(0,-2,1));
+            TextView count=text(group.size()+" "+(group.size()==1?"ponto":"pontos"),11); count.setTextColor(c.textMuted); heading.addView(count);
+            card.addView(heading);
+            for(int i=0;i<group.size();i++) {
+                ScanResult ap=group.get(i);
+                LinearLayout radio=new LinearLayout(this); radio.setGravity(Gravity.CENTER_VERTICAL); radio.setPadding(dp(18),dp(3),0,dp(3));
+                LinearLayout radioInfo=new LinearLayout(this); radioInfo.setOrientation(LinearLayout.VERTICAL);
+                TextView details=text(bandName(bandOf(ap.frequency))+" • Canal "+channel(ap.frequency)+" ("+width(ap.channelWidth)+" MHz)",13);
+                details.setTextColor(c.textSecondary); radioInfo.addView(details);
+                TextView bssid=text("BSSID: "+(ap.BSSID==null?"não informado":ap.BSSID),11);
+                bssid.setTextColor(c.textMuted); radioInfo.addView(bssid);
+                TextView signal=text(ap.level+" dBm",14); signal.setGravity(Gravity.END|Gravity.CENTER_VERTICAL); signal.setTextColor(signalColor(ap.level));
+                radio.addView(radioInfo,new LinearLayout.LayoutParams(0,-2,1)); radio.addView(signal);
+                card.addView(radio);
+                if(i<group.size()-1) {
+                    View divider=new View(this); divider.setBackgroundColor(c.divider);
+                    LinearLayout.LayoutParams dividerLp=new LinearLayout.LayoutParams(-1,dp(1)); dividerLp.leftMargin=dp(18); card.addView(divider,dividerLp);
+                }
+            }
+            if(active) card.setOnClickListener(v->{wifiDetail=true;show(1);});
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8); body.addView(card,lp);
+        }
+    }
+
+    private final class SpectrumView extends View {
+        private final int band; private final android.graphics.Paint paint=new android.graphics.Paint(3);
+        SpectrumView(int band) { super(MainActivity.this); this.band=band; setLayerType(View.LAYER_TYPE_SOFTWARE,null); }
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas); float w=getWidth(),h=getHeight(),left=dp(38),right=w-dp(8),top=dp(20),bottom=h-dp(34);
+            float minF=band==1?2412:band==2?5180:5955, maxF=band==1?2484:band==2?5825:7115;
+            float minDb=-95,maxDb=-35;
+            paint.setStyle(android.graphics.Paint.Style.STROKE); paint.setStrokeWidth(dp(1)); paint.setColor(c.divider);
+            for(int db=-40;db>=-90;db-=10) {float y=top+(maxDb-db)/(maxDb-minDb)*(bottom-top); canvas.drawLine(left,y,right,y,paint);}
+            paint.setTextSize(dp(10)); paint.setColor(c.textMuted);
+            for(int c=0;c<6;c++) {float y=top+(maxDb-(-40-c*10))/(maxDb-minDb)*(bottom-top); canvas.drawText(""+(-40-c*10),dp(2),y+dp(4),paint);}
+            int[] colors={0xff82e8d0,0xff6eb9ff,0xfff28aba,0xffa9a0ff,0xffffa6c5,0xffc4d96b,0xffffe878};
+            int ci=0;
+            for(ScanResult ap:wifiNetworks) {
+                if(bandOf(ap.frequency)!=band) continue;
+                float center=ap.frequency, span=20;
+                if(ap.channelWidth==1) span=40; else if(ap.channelWidth==2) span=80; else if(ap.channelWidth==3||ap.channelWidth==4) span=160; else if(ap.channelWidth==5) span=320;
+                float x1=left+(Math.max(minF,center-span/2)-minF)/(maxF-minF)*(right-left);
+                float x2=left+(Math.min(maxF,center+span/2)-minF)/(maxF-minF)*(right-left);
+                float y=top+(maxDb-Math.max(minDb,Math.min(maxDb,ap.level)))/(maxDb-minDb)*(bottom-top);
+                float base=bottom; int color=colors[ci++%colors.length];
+                android.graphics.Path path=new android.graphics.Path(); path.moveTo(x1,base); path.lineTo(x1+dp(5),y+dp(4)); path.lineTo(x2-dp(5),y+dp(4)); path.lineTo(x2,base); path.close();
+                paint.setStyle(android.graphics.Paint.Style.FILL); paint.setColor((color&0x00ffffff)|0x33000000); canvas.drawPath(path,paint);
+                paint.setStyle(android.graphics.Paint.Style.STROKE); paint.setStrokeWidth(dp(2)); paint.setColor(color); canvas.drawPath(path,paint);
+            }
+            paint.setStyle(android.graphics.Paint.Style.FILL); paint.setTextSize(dp(10)); paint.setColor(c.textMuted);
+            int start=band==1?1:band==2?36:1, end=band==1?14:band==2?165:233;
+            int step=band==1?1:band==2?20:32;
+            for(int ch=start;ch<=end;ch+=step) {
+                int freq=band==1?(ch==14?2484:2407+ch*5):band==2?5000+ch*5:5950+ch*5;
+                float x=left+(freq-minF)/(maxF-minF)*(right-left);
+                if(x>=left&&x<=right) canvas.drawText(""+ch,x-dp(4),h-dp(7),paint);
+            }
+        }
+    }
+    private String activeTransport(NetworkCapabilities nc) {
+        if(nc==null) return "Indisponível";
+        if(nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return "VPN";
+        if(nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "Wi-Fi";
+        if(nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "Celular";
+        if(nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "Ethernet";
+        return "Outra";
+    }
+    private String subnetMask(int prefix) {
+        long mask=prefix==0?0:(0xffffffffL << (32-prefix)) & 0xffffffffL;
+        return ((mask>>24)&255)+"."+((mask>>16)&255)+"."+((mask>>8)&255)+"."+(mask&255);
+    }
+    private Button button(String label, Runnable action) {
+        Button b = new Button(this); b.setText(label); styleButton(b,false);
+        b.setOnClickListener(v -> {
+            try { action.run(); }
+            catch(IllegalArgumentException e) { if(result!=null) { result.setVisibility(View.VISIBLE); result.setText(e.getMessage()); } }
+            catch(Exception e) { display("Erro: "+e.getMessage()); }
+        });
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(8);
+        body.addView(b,lp); return b;
+    }
+    private EditText input(String hint, String value) {
+        EditText e = new EditText(this); e.setSingleLine(true); e.setTextColor(c.text); e.setTextSize(15);
+        e.setHintTextColor(c.textMuted); e.setHint(hint); e.setText(value);
+        e.setBackground(roundRect(c.surface,dp(12),c.border)); e.setPadding(dp(14),dp(12),dp(14),dp(12));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(12);
+        body.addView(e,lp); return e;
+    }
+    private void show(int index) {
+        if (busy) { Toast.makeText(this,"Aguarde o teste atual terminar.",Toast.LENGTH_SHORT).show(); return; }
+        if(index!=3&&deviceDetail){deviceDetail=false;stopBonjourScan();}
+        tab = index;
+        page = new LinearLayout(this); page.setOrientation(1); page.setBackgroundColor(c.bg);
+        page.setPadding(dp(16),dp(12),dp(16),dp(8));
+        page.setOnApplyWindowInsetsListener((v,insets) -> {
+            android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+            v.setPadding(dp(16)+bars.left,dp(12)+bars.top,dp(16)+bars.right,dp(8)+bars.bottom); return insets;
+        });
+        addHeader(index);
+        pullRefresh=new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this);
+        pullRefresh.setColorSchemeColors(c.accent,c.link);
+        pullRefresh.setProgressBackgroundColorSchemeColor(c.surface);
+        pullRefresh.setOnRefreshListener(this::refreshCurrentTab);
+        ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setVerticalScrollBarEnabled(false);
+        // Textos selecionáveis são focáveis; sem isto a ScrollView rola sozinha até o primeiro deles.
+        scroll.setFocusableInTouchMode(true); scroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        body=new LinearLayout(this); body.setOrientation(1); body.setPadding(0,dp(4),0,dp(16)); scroll.addView(body);
+        pullRefresh.addView(scroll,new android.view.ViewGroup.LayoutParams(-1,-1));
+        page.addView(pullRefresh,new LinearLayout.LayoutParams(-1,0,1));
+        addBottomNav(index);
+        setContentView(page);
+        if(index==0) {
+            addDeviceInfo();
+            addWifiStandards();
+            Network active=cm.getActiveNetwork();
+            NetworkCapabilities caps=active==null?null:cm.getNetworkCapabilities(active);
+            LinkProperties props=active==null?null:cm.getLinkProperties(active);
+            section("CONEXÃO ATIVA");
+            String connection=activeTransport(caps);
+            if(caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                WifiInfo wi=wm.getConnectionInfo(); if(wi!=null&&wi.getSSID()!=null&&!wi.getSSID().equals("<unknown ssid>")) connection+=" ("+wi.getSSID().replace("\\\"","")+")";
+            }
+            infoRow("Tipo de conexão",connection);
+            publicIpv4Value=infoRow("IPv4 externo","Consultando…");
+            publicIpv6Value=infoRow("IPv6 externo","Consultando…");
+
+            section("CONEXÃO WI-FI");
+            if(props==null) infoRow("Estado","Sem rede ativa");
+            else {
+                boolean hasV4=false;
+                for(LinkAddress address:props.getLinkAddresses()) {
+                    InetAddress ip=address.getAddress();
+                    if(ip instanceof Inet4Address) { hasV4=true; infoRow("Endereço IP",ip.getHostAddress()+"/"+address.getPrefixLength()); infoRow("Máscara de sub-rede",subnetMask(address.getPrefixLength())); }
+                    else infoRow(ip.isLinkLocalAddress()?"Endereço IPv6 local":"Endereço IPv6",ip.getHostAddress());
+                }
+                if(!hasV4) infoRow("Endereço IPv4","N/A");
+                for(RouteInfo route:props.getRoutes()) if(route.isDefaultRoute()) infoRow(route.getGateway() instanceof Inet6Address?"Gateway IPv6":"Gateway padrão",route.getGateway().getHostAddress());
+                for(InetAddress dns:props.getDnsServers()) infoRow(dns instanceof Inet4Address?"Servidor DNS IPv4":"Servidor DNS IPv6",dns.getHostAddress());
+            }
+            button("Abrir ajustes de Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+            button("Sobre o Técnico Analyzer",()->show(5));
+        } else if(index==1) {
+            loadWifiScanCache();
+            WifiInfo connected=wm==null?null:wm.getConnectionInfo();
+            if(wifiDetail) addWifiDetails(connected);
+            else {
+                addWifiBandFilters();
+                addSpectrumPanel(connected);
+                addWifiScanList(connected);
+            }
+        } else if(index==2) {
+            // Teste de velocidade em primeiro: é o teste mais usado em campo.
+            primary(button("Teste de velocidade (Speedtest)",this::openSpeedtest));
+            note("Abre o app Speedtest by Ookla. Para medir contra a Claro, toque no servidor e busque \"Claro\": há servidores Claro Fibra (rede fixa) e Claro Móvel em várias cidades. Os resultados não são importados nesta versão.");
+            addLatencyPanel();
+            EditText host=input("IP ou domínio","1.1.1.1");
+            // Campos lidos e validados na thread de UI; o job em segundo plano recebe só valores prontos.
+            primary(button("Ping • 4 pacotes",()->{String h=validHost(host); runJob(()->ping(h));}));
+            button("Traceroute • disponibilidade do sistema",()->{String h=validHost(host); runJob(()->trace(h));});
+            EditText ports=input("Portas TCP: vírgulas ou faixas (ex.: 22,80,8000-8010)","22,53,80,443,445,554,8080,8443");
+            primary(button("Testar portas TCP",()->{String h=validHost(host); List<Integer> list=NetUtils.parsePorts(ports.getText().toString()); runJob(()->portScan(h,list));}));
+            note("Portas: somente conexão TCP; timeout não prova que a porta está fechada. Traceroute usa sondas ping com TTL crescente; filtros podem ocultar saltos. Use alvos sob sua administração.");
+        } else if(index==3) {
+            if(deviceDetail&&selectedDevice!=null) addDeviceDetailUi(selectedDevice);
+            else addDeviceScanUi();
+        } else if(index==4) {
+            primary(button("Fotografar QR Code Wi-Fi",()->capture(true)));
+            button("Abrir foto de QR Code Wi-Fi",()->pick(true));
+            primary(button("Fotografar e extrair texto",()->capture(false)));
+            button("Extrair texto de uma imagem",()->pick(false));
+            note("OCR e QR processados no aparelho pelo ML Kit. Conexão Wi-Fi exige confirmação do Android. WPA/WPA2 pessoal e redes abertas; WEP e redes corporativas não implementados. Fotos tiradas pelo app são apagadas após a leitura; senhas não entram no relatório.");
+        } else if(index==5) {
+            addAboutUi();
+        }
+        result=text("Selecione uma ferramenta para iniciar.",13);
+        result.setTypeface(android.graphics.Typeface.MONOSPACE); result.setTextIsSelectable(true);
+        result.setBackground(roundRect(c.surfaceAlt,dp(12),c.border)); result.setPadding(dp(14),dp(12),dp(14),dp(12));
+        LinearLayout.LayoutParams resultLp=new LinearLayout.LayoutParams(-1,-2); resultLp.topMargin=dp(12); result.setLayoutParams(resultLp);
+        if(index==0||index==1||index==3||index==5) result.setVisibility(View.GONE);
+        body.addView(result);
+        if(index==1&&!wifiDetail&&!wifiAutoScanAttempted) {
+            wifiAutoScanAttempted=true;
+            handler.post(this::scanWifi);
+        }
+        if(index==0) refreshPublicAddresses();
+        // Volta para a lista sem varrer de novo; puxar para baixo faz nova varredura.
+        if(index==3&&!deviceDetail) {
+            if(lastScanOutput!=null&&!deviceScanRunning) renderDeviceScanResults(lastScanOutput);
+            else handler.post(()->startDeviceScan(false));
+        }
+    }
+    private void refreshCurrentTab() {
+        if(busy) {
+            if(pullRefresh!=null) pullRefresh.setRefreshing(false);
+            Toast.makeText(this,"Aguarde a operação atual terminar.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        switch(tab) {
+            case 0 -> show(0);
+            case 1 -> scanWifi();
+            case 2 -> show(2);
+            case 3 -> { if(deviceDetail&&selectedDevice!=null) show(3); else startDeviceScan(true); }
+            case 4 -> show(4);
+            default -> { if(pullRefresh!=null) pullRefresh.setRefreshing(false); }
+        }
+    }
+    private void addDeviceScanUi() {
+        LinearLayout selector=new LinearLayout(this); selector.setGravity(Gravity.CENTER_VERTICAL);
+        selector.setPadding(dp(6),dp(5),dp(6),dp(5));
+        selector.setBackground(roundRect(c.surfaceAlt,dp(14),c.border));
+        LinearLayout wifi=new LinearLayout(this); wifi.setGravity(Gravity.CENTER);
+        wifi.setPadding(dp(12),dp(5),dp(12),dp(5));
+        wifi.setBackground(roundRect(c.surface,dp(10),c.border));
+        TextView icon=text("◉ ",16); icon.setTextColor(c.accent);
+        TextView label=text("Wi-Fi",14); label.setTextColor(c.accent); label.setTypeface(null,android.graphics.Typeface.BOLD);
+        wifi.addView(icon); wifi.addView(label);
+        selector.addView(wifi,new LinearLayout.LayoutParams(-1,-2));
+        body.addView(selector);
+
+        LinearLayout titleRow=new LinearLayout(this); titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        deviceCount=text("Dispositivos (0)",16); deviceCount.setTypeface(null,android.graphics.Typeface.BOLD);
+        TextView sort=text("↕",20); sort.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        titleRow.addView(deviceCount,new LinearLayout.LayoutParams(0,-2,1)); titleRow.addView(sort);
+        LinearLayout.LayoutParams titleLp=new LinearLayout.LayoutParams(-1,-2); titleLp.topMargin=dp(10); body.addView(titleRow,titleLp);
+        deviceList=new LinearLayout(this); deviceList.setOrientation(LinearLayout.VERTICAL); body.addView(deviceList);
+        addDeviceScanMessage("Preparando varredura Wi-Fi…");
+        note("A varredura identifica somente dispositivos que respondem na rede local. Clientes silenciosos ou isolados podem não aparecer. Puxe para baixo para varrer de novo.");
+        note("MAC, fabricante e modelo aparecem quando o equipamento responde a NetBIOS, UPnP ou Bonjour; o Android não permite que apps leiam a tabela ARP. Fabricante pela OUI: são enviados apenas os 3 primeiros bytes do MAC ao macvendors.com.");
+    }
+    private void addDeviceScanMessage(String message) {
+        if(deviceList==null) return;
+        TextView status=text(message,13); status.setTextColor(c.textSecondary);
+        status.setPadding(dp(12),dp(10),dp(12),dp(10)); deviceList.addView(status);
+    }
+    private void startDeviceScan(boolean fromPull) {
+        if(deviceScanRunning) {
+            if(fromPull&&pullRefresh!=null) pullRefresh.setRefreshing(false);
+            if(!fromPull&&lastScanOutput!=null&&deviceList!=null) renderDeviceScanResults(lastScanOutput);
+            return;
+        }
+        deviceScanRunning=true;
+        androidx.swiperefreshlayout.widget.SwipeRefreshLayout refreshAtStart=fromPull?pullRefresh:null;
+        if(fromPull&&refreshAtStart!=null) refreshAtStart.setRefreshing(true);
+        if(deviceList!=null) { deviceList.removeAllViews(); addDeviceScanMessage("Procurando dispositivos na rede Wi-Fi…"); }
+        deviceInfo.clear(); lastScanOutput=null;
+        scanWorker.execute(()-> {
+            String output;
+            try { output=discover(); }
+            catch(Exception e) { output="Varredura não concluída: "+e.getClass().getSimpleName()+" • "+e.getMessage(); }
+            final String scanOutput=output;
+            final boolean identify=scanOutput.startsWith("Sub-rede:");
+            List<String> addresses=new ArrayList<>();
+            for(DeviceEntry d:parseDeviceEntries(scanOutput)) if(!d.evidence.contains("este aparelho")) addresses.add(d.address);
+            // 1ª etapa: mostra os IPs que responderam assim que a sondagem termina.
+            runOnUiThread(()-> {
+                if(refreshAtStart!=null) refreshAtStart.setRefreshing(false);
+                if(!identify) deviceScanRunning=false;
+                identifyingDevices=identify;
+                lastScanOutput=scanOutput;
+                report.append("\n[ Varredura Wi-Fi ]\n").append(scanOutput).append('\n');
+                if(report.length()>100000) report.delete(0,report.length()-100000);
+                if(isDestroyed()||tab!=3||deviceList==null||deviceDetail) return;
+                renderDeviceScanResults(scanOutput);
+            });
+            if(!identify) return;
+            // 2ª etapa: pergunta aos equipamentos quem são (NetBIOS, UPnP, Bonjour).
+            Map<String,DeviceInfo> found=Collections.emptyMap();
+            try {
+                Network network=cm.getActiveNetwork();
+                if(network!=null) found=new DeviceIdentifier(network,getSystemService(NsdManager.class),probes).identify(addresses);
+            } catch(InterruptedException e) { return; }
+            catch(Exception ignored) { }
+            final Map<String,DeviceInfo> identified=found;
+            runOnUiThread(()-> {
+                deviceScanRunning=false; identifyingDevices=false;
+                deviceInfo.clear(); deviceInfo.putAll(identified);
+                appendIdentificationReport(identified);
+                if(isDestroyed()||tab!=3) return;
+                if(deviceDetail) { if(selectedDevice!=null&&identified.containsKey(selectedDevice.address)) show(3); }
+                else if(deviceList!=null) renderDeviceScanResults(scanOutput);
+            });
+        });
+    }
+    private ArrayList<DeviceEntry> parseDeviceEntries(String output) {
+        ArrayList<DeviceEntry> devices=new ArrayList<>();
+        for(String line:output.split("\\n")) {
+            int separator=line.indexOf(" • ");
+            if(separator<=0) continue;
+            String address=line.substring(0,separator).trim();
+            if(!address.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}")) continue;
+            devices.add(new DeviceEntry(address,line.substring(separator+3).trim()));
+        }
+        return devices;
+    }
+    private void appendIdentificationReport(Map<String,DeviceInfo> identified) {
+        if(identified.isEmpty()) return;
+        StringBuilder s=new StringBuilder("\n[ Identificação NetBIOS / UPnP / Bonjour ]\n");
+        ArrayList<String> ips=new ArrayList<>(identified.keySet());
+        ips.sort((a,b)->Long.compare(NetUtils.ipv4ToLong(a),NetUtils.ipv4ToLong(b)));
+        for(String ip:ips) {
+            DeviceInfo id=identified.get(ip);
+            s.append(ip);
+            if(id.mac()!=null) s.append(" • ").append(id.mac()).append(NetUtils.isRandomMac(id.mac())?" (aleatório)":"");
+            if(id.name()!=null) s.append(" • ").append(id.name());
+            if(id.product()!=null) s.append(" • ").append(id.product());
+            s.append(" • fonte: ").append(id.sources()).append('\n');
+        }
+        report.append(s);
+        if(report.length()>100000) report.delete(0,report.length()-100000);
+    }
+    /** Chamado quando chega um fabricante pela OUI: atualiza a lista ou o detalhe sem varrer de novo. */
+    private void refreshDeviceVendors() {
+        if(deviceDetail) {
+            DeviceInfo id=selectedDevice==null?null:deviceInfo.get(selectedDevice.address);
+            if(deviceVendorValue!=null&&id!=null&&id.mac()!=null) deviceVendorValue.setText(vendorLabel(id.mac()));
+        } else if(deviceList!=null&&lastScanOutput!=null) renderDeviceScanResults(lastScanOutput);
+    }
+    private String vendorLabel(String mac) {
+        return NetUtils.isRandomMac(mac)?"MAC aleatório (privado)":manufacturerFor(mac);
+    }
+    private String deviceTitle(DeviceEntry device,String gateway) {
+        DeviceInfo id=deviceInfo.get(device.address);
+        String named=id==null?null:id.name()!=null?id.name():id.product();
+        if(device.address.equals(gateway)) return named==null?"Gateway":"Gateway • "+named;
+        if(device.evidence.contains("este aparelho")) return "Este aparelho";
+        return named==null?"Genérico":named;
+    }
+    /** Linha de identificação da lista: produto (se o título já é o nome) e MAC com fabricante da OUI. */
+    private String identityLine(DeviceInfo id) {
+        if(id==null) return null;
+        ArrayList<String> parts=new ArrayList<>();
+        String product=id.product();
+        if(id.name()!=null&&product!=null&&!product.equals(id.name())) parts.add(product);
+        if(id.mac()!=null) parts.add(id.mac()+" • "+vendorLabel(id.mac()));
+        return parts.isEmpty()?null:String.join("  •  ",parts);
+    }
+    private void renderDeviceScanResults(String output) {
+        deviceList.removeAllViews();
+        ArrayList<DeviceEntry> devices=parseDeviceEntries(output);
+        Set<String> listed=new HashSet<>();
+        for(DeviceEntry d:devices) listed.add(d.address);
+        // Equipamentos que ignoraram TCP/ICMP mas se anunciaram por UPnP ou Bonjour.
+        for(Map.Entry<String,DeviceInfo> e:deviceInfo.entrySet())
+            if(!listed.contains(e.getKey())) devices.add(new DeviceEntry(e.getKey(),"respondeu somente a "+e.getValue().sources()));
+        devices.sort((a,b)->Long.compare(NetUtils.ipv4ToLong(a.address),NetUtils.ipv4ToLong(b.address)));
+        deviceCount.setText("Dispositivos ("+devices.size()+")");
+        if(identifyingDevices) addDeviceScanMessage("Identificando equipamentos por NetBIOS, UPnP e Bonjour…");
+        if(devices.isEmpty()) {
+            String message=output.startsWith("Sub-rede:")?"Nenhum dispositivo respondeu à varredura.":output;
+            addDeviceScanMessage(message);
+            return;
+        }
+        String gateway=defaultGatewayAddress();
+        for(DeviceEntry device:devices) {
+            boolean isGateway=device.address.equals(gateway);
+            boolean isSelf=device.evidence.contains("este aparelho");
+            LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10),dp(6),dp(8),dp(6));
+            TextView icon=text(isGateway?"⌂":"▣",20); icon.setGravity(Gravity.CENTER);
+            icon.setTextColor(isGateway?c.accent:c.textMuted);
+            row.addView(icon,new LinearLayout.LayoutParams(dp(34),dp(42)));
+            LinearLayout info=new LinearLayout(this); info.setOrientation(LinearLayout.VERTICAL);
+            TextView name=text(deviceTitle(device,gateway),14);
+            name.setTextColor(c.text); name.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)); name.setMaxLines(1); name.setEllipsize(android.text.TextUtils.TruncateAt.END); info.addView(name);
+            String identity=identityLine(deviceInfo.get(device.address));
+            if(identity!=null) {
+                TextView idLine=text(identity,12); idLine.setTextColor(c.link); idLine.setPadding(0,0,0,0);
+                idLine.setMaxLines(2); idLine.setEllipsize(android.text.TextUtils.TruncateAt.END); info.addView(idLine);
+            }
+            TextView evidence=text(device.evidence,11); evidence.setTextColor(c.textMuted);
+            evidence.setMaxLines(1); evidence.setEllipsize(android.text.TextUtils.TruncateAt.END); info.addView(evidence);
+            row.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+            TextView address=text(device.address,12); address.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+            address.setTextColor(c.textSecondary); row.addView(address);
+            TextView arrow=text("›",21); arrow.setPadding(dp(6),0,0,0); arrow.setTextColor(c.textMuted); row.addView(arrow);
+            row.setOnClickListener(v->{selectedDevice=device;deviceDetail=true;show(3);});
+            deviceList.addView(row);
+            View divider=new View(this); divider.setBackgroundColor(c.divider); deviceList.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
+        }
+    }
+    private void addDeviceDetailUi(DeviceEntry device) {
+        LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back=text("‹",30); back.setOnClickListener(v->{stopBonjourScan();deviceDetail=false;show(3);});
+        top.addView(back,new LinearLayout.LayoutParams(dp(44),-2));
+        TextView title=text("Detalhes do Dispositivo",18); title.setGravity(Gravity.CENTER); title.setTypeface(null,android.graphics.Typeface.BOLD);
+        top.addView(title,new LinearLayout.LayoutParams(0,-2,1)); top.addView(new View(this),new LinearLayout.LayoutParams(dp(44),1)); body.addView(top);
+
+        TextView glyph=text("▣",42); glyph.setGravity(Gravity.CENTER); glyph.setTextColor(c.accent); body.addView(glyph,new LinearLayout.LayoutParams(-1,dp(62)));
+        TextView kind=text(deviceTitle(device,defaultGatewayAddress()),15); kind.setGravity(Gravity.CENTER); kind.setTextColor(c.textSecondary); body.addView(kind);
+
+        section("Identificação");
+        deviceVendorValue=null;
+        DeviceInfo id=deviceInfo.get(device.address);
+        if(id==null) note(identifyingDevices?"Identificação em andamento…":"O equipamento não respondeu a NetBIOS, UPnP nem Bonjour. O Android não permite que apps leiam o MAC pela tabela ARP.");
+        else {
+            if(id.name()!=null) infoRow("Nome",id.name());
+            if(id.manufacturer()!=null) infoRow("Fabricante (anunciado)",id.manufacturer());
+            if(id.model()!=null) infoRow("Modelo",id.model());
+            if(id.mac()!=null) { infoRow("Endereço MAC",id.mac()); deviceVendorValue=infoRow("Fabricante (OUI)",vendorLabel(id.mac())); }
+            else infoRow("Endereço MAC","Não anunciado");
+            infoRow("Fonte",id.sources());
+        }
+
+        section("Rede");
+        infoRow("Endereço IP",device.address);
+        TextView ping=infoRow("Ping","Verificando…");
+        TextView loss=infoRow("Perda de Pacotes","Verificando…");
+        worker.execute(()->{
+            String output=""; try { output=command(Arrays.asList("/system/bin/ping","-n","-c","4","-W","2",device.address),11); } catch(Exception ignored) { }
+            java.util.regex.Matcher avg=java.util.regex.Pattern.compile("=\\s*([0-9.]+)/([0-9.]+)/([0-9.]+)").matcher(output);
+            java.util.regex.Matcher packetLoss=java.util.regex.Pattern.compile("([0-9]+(?:\\.[0-9]+)?)%\\s*packet loss").matcher(output);
+            String pingText=avg.find()?avg.group(2)+" ms":"Sem resposta";
+            String lossText=packetLoss.find()?(Double.parseDouble(packetLoss.group(1))==0?"Sem Perda de Pacotes":packetLoss.group(1)+"%") : "Sem resposta";
+            final String p=pingText,l=lossText; runOnUiThread(()->{if(deviceDetail&&selectedDevice==device&&!isDestroyed()){ping.setText(p);loss.setText(l);}});
+        });
+
+        section("Bonjour");
+        deviceBonjourResults=text("Buscando serviços na rede local…",14); deviceBonjourResults.setPadding(dp(14),dp(10),dp(14),dp(10)); body.addView(deviceBonjourResults);
+        section("Portas Abertas");
+        TextView scan=text("Escanear Portas",14); scan.setTextColor(c.onAccent); scan.setGravity(Gravity.CENTER); scan.setTypeface(null,android.graphics.Typeface.BOLD); scan.setBackground(pressable(c.accent,c.accent,dp(12))); scan.setPadding(dp(14),dp(12),dp(14),dp(12));
+        scan.setOnClickListener(v->scanDevicePorts(device)); body.addView(scan,new LinearLayout.LayoutParams(-1,-2));
+        devicePortResults=text("A varredura testa portas TCP comuns; filtros podem ocultar serviços.",13); devicePortResults.setTextColor(c.textSecondary); body.addView(devicePortResults);
+        note("Ping, Bonjour e portas dependem das respostas do dispositivo e das regras da rede. Um resultado vazio não prova que o serviço esteja ausente.");
+        startBonjourScan(device);
+    }
+    private void scanDevicePorts(DeviceEntry device) {
+        if(devicePortResults==null) return;
+        devicePortResults.setText("Verificando portas TCP comuns…");
+        worker.execute(()->{
+            String value; try { value=portScan(device.address,NetUtils.parsePorts("22,53,80,443,445,554,631,1900,2869,5357,5555,8008,8009,8080,8443,9000")); }
+            catch(Exception e) { value="Falha ao verificar portas: "+e.getMessage(); }
+            String finalValue=value; runOnUiThread(()->{if(deviceDetail&&selectedDevice==device&&!isDestroyed()&&devicePortResults!=null)devicePortResults.setText(finalValue);});
+        });
+    }
+    private void startBonjourScan(DeviceEntry device) {
+        stopBonjourScan();
+        nsdManager=getSystemService(NsdManager.class); if(nsdManager==null){deviceBonjourResults.setText("Descoberta Bonjour indisponível.");return;}
+        int token=++bonjourToken; bonjourFound.clear();
+        String[] types={"_matter._tcp.","_amzn-wplay._tcp.","_airplay._tcp.","_googlecast._tcp.","_http._tcp.","_ipp._tcp.","_smb._tcp."};
+        scanBonjourType(device,types,0,token);
+    }
+    private void scanBonjourType(DeviceEntry device,String[] types,int index,int token) {
+        if(token!=bonjourToken||index>=types.length){
+            if(token==bonjourToken&&deviceBonjourResults!=null&&bonjourFound.isEmpty())deviceBonjourResults.setText("Nenhum serviço Bonjour correspondente respondeu.");
+            return;
+        }
+        try {
+            NsdManager.DiscoveryListener listener=new NsdManager.DiscoveryListener(){
+                @Override public void onDiscoveryStarted(String type) { }
+                @Override public void onServiceFound(NsdServiceInfo service) {
+                    try { nsdManager.resolveService(service,new NsdManager.ResolveListener(){
+                        @Override public void onResolveFailed(NsdServiceInfo info,int code) { }
+                        @Override public void onServiceResolved(NsdServiceInfo info) {
+                            InetAddress host=info.getHost();
+                            if(host!=null&&device.address.equals(host.getHostAddress())) {
+                                String item=info.getServiceName()+"  •  Port: "+info.getPort();
+                                if(bonjourFound.add(item))runOnUiThread(()->{if(deviceDetail&&selectedDevice==device&&deviceBonjourResults!=null)deviceBonjourResults.setText(String.join("\n",bonjourFound));});
+                            }
+                        }
+                    }); } catch(Exception ignored) { }
+                }
+                @Override public void onServiceLost(NsdServiceInfo service) { }
+                @Override public void onDiscoveryStopped(String type) { }
+                @Override public void onStartDiscoveryFailed(String type,int code) { try{nsdManager.stopServiceDiscovery(this);}catch(Exception ignored){} }
+                @Override public void onStopDiscoveryFailed(String type,int code) { try{nsdManager.stopServiceDiscovery(this);}catch(Exception ignored){} }
+            };
+            activeBonjourListener=listener; nsdManager.discoverServices(types[index],NsdManager.PROTOCOL_DNS_SD,listener);
+            handler.postDelayed(()->{
+                if(token!=bonjourToken)return;
+                try{nsdManager.stopServiceDiscovery(listener);}catch(Exception ignored){}
+                if(activeBonjourListener==listener)activeBonjourListener=null;
+                handler.postDelayed(()->scanBonjourType(device,types,index+1,token),250);
+            },1300);
+        } catch(Exception e) { handler.postDelayed(()->scanBonjourType(device,types,index+1,token),250); }
+    }
+    private void stopBonjourScan() {
+        bonjourToken++;
+        if(nsdManager!=null&&activeBonjourListener!=null){try{nsdManager.stopServiceDiscovery(activeBonjourListener);}catch(Exception ignored){} activeBonjourListener=null;}
+    }
+    private void addLatencyPanel() {
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12),dp(8),dp(12),dp(8));
+        card.setBackground(roundRect(c.surface,dp(14),c.border));
+        TextView heading=text("Latência de Rede",17); heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        card.addView(heading);
+        LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+        // Gateway primeiro: é a referência da rede local antes dos destinos na internet.
+        String[] names={"Gateway","Google","Facebook","X"};
+        String[] icons={"⌂","G","f","X"};
+        int[] colors={0xff6b7280,0xff4285f4,0xff1877f2,0xff2b2b2b};
+        String gateway=defaultGatewayAddress();
+        String[] targets={gateway,"google.com","facebook.com","x.com"};
+        TextView[] readings=new TextView[names.length];
+        for(int i=0;i<names.length;i++) {
+            LinearLayout tile=new LinearLayout(this); tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER_HORIZONTAL);
+            TextView icon=text(icons[i],17); icon.setGravity(Gravity.CENTER);
+            icon.setTextColor(Color.WHITE); icon.setBackground(roundRect(colors[i],dp(7),colors[i]));
+            LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(36),dp(32));
+            iconLp.bottomMargin=dp(3); tile.addView(icon,iconLp);
+            TextView name=text(names[i],10); name.setGravity(Gravity.CENTER);
+            name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setTextColor(c.textSecondary); tile.addView(name);
+            TextView value=text("…",12); value.setGravity(Gravity.CENTER);
+            value.setTextColor(c.good); readings[i]=value; tile.addView(value);
+            row.addView(tile,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        card.addView(row);
+        LinearLayout.LayoutParams cardLp=new LinearLayout.LayoutParams(-1,-2); cardLp.bottomMargin=dp(10);
+        body.addView(card,cardLp);
+
+        int request=++latencyRequest;
+        for(int i=0;i<targets.length;i++) {
+            final int item=i;
+            if(targets[i]==null||targets[i].isBlank()) { readings[i].setText("Indisponível"); continue; }
+            probes.execute(()-> {
+                String reading=measureLatency(targets[item]);
+                runOnUiThread(()-> {
+                    if(isDestroyed()||tab!=2||request!=latencyRequest) return;
+                    readings[item].setText(reading);
+                    readings[item].setTextColor(reading.equals("Sem resposta")?c.bad:c.good);
+                });
+            });
+        }
+    }
+    private String defaultGatewayAddress() {
+        Network network=cm==null?null:cm.getActiveNetwork();
+        LinkProperties properties=network==null?null:cm.getLinkProperties(network);
+        if(properties==null) return null;
+        // Preferência pelo gateway IPv4: em redes dual-stack a primeira rota padrão costuma ser a IPv6 (fe80::),
+        // que não casa com os IPs da varredura e não responde ao /system/bin/ping.
+        String ipv6=null;
+        for(RouteInfo route:properties.getRoutes()) {
+            InetAddress gateway=route.getGateway();
+            if(!route.isDefaultRoute()||gateway==null||gateway.isAnyLocalAddress()) continue;
+            if(gateway instanceof Inet4Address) return gateway.getHostAddress();
+            if(ipv6==null) ipv6=gateway.getHostAddress();
+        }
+        return ipv6;
+    }
+    private String measureLatency(String host) {
+        try {
+            String output=command(Arrays.asList("/system/bin/ping","-n","-c","1","-W","1",host),3);
+            java.util.regex.Matcher matcher=java.util.regex.Pattern.compile("time[=<]([0-9.]+)\\s*ms").matcher(output);
+            return matcher.find()?matcher.group(1)+" ms":"Sem resposta";
+        } catch(Exception ignored) { return "Sem resposta"; }
+    }
+    private void display(String s) {
+        if(isDestroyed()) return;
+        result.setText(s);
+        report.append("\n[ ").append(new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale.getDefault()).format(new Date())).append(" ]\n").append(s).append('\n');
+        if(report.length()>100000) report.delete(0,report.length()-100000);
+    }
+    private void runJob(Job job) {
+        if(busy) { Toast.makeText(this,"Aguarde o teste atual terminar.",Toast.LENGTH_SHORT).show(); return; }
+        busy=true; result.setVisibility(View.VISIBLE); result.setText("Executando…");
+        worker.execute(()-> {
+            String value;
+            try { value=job.run(); } catch(Exception e) { value="Não foi possível concluir: "+e.getClass().getSimpleName()+" • "+e.getMessage(); }
+            final String done=value;
+            runOnUiThread(()-> { busy=false; if(!isDestroyed()) display(done); });
+        });
+    }
+    private String validHost(EditText e) {
+        String h=e.getText().toString().trim();
+        if(!NetUtils.isValidHost(h)) throw new IllegalArgumentException("Informe IP ou domínio, sem URL.");
+        return h;
+    }
+    private String local() {
+        Network n=cm.getActiveNetwork(); if(n==null) return "Sem rede ativa.";
+        LinkProperties lp=cm.getLinkProperties(n); NetworkCapabilities nc=cm.getNetworkCapabilities(n);
+        if(lp==null||nc==null) return "Rede alterada durante leitura. Tente novamente.";
+        String transport=nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)?"VPN":nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)?"Ethernet":nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":"Móvel/outra";
+        StringBuilder s=new StringBuilder("Interface: "+lp.getInterfaceName()+"\nTransporte: "+transport+"\nInternet validada: "+nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)+"\n");
+        for(LinkAddress a:lp.getLinkAddresses()) s.append(a.getAddress() instanceof Inet4Address?"IPv4 local: ":"IPv6 da interface: ").append(a).append('\n');
+        for(RouteInfo r:lp.getRoutes()) if(r.isDefaultRoute()) s.append("Gateway: ").append(r.getGateway()).append('\n');
+        for(InetAddress dns:lp.getDnsServers()) s.append(dns instanceof Inet4Address?"DNS IPv4: ":"DNS IPv6: ").append(dns.getHostAddress()).append('\n');
+        s.append("DNS privado ativo: ").append(lp.isPrivateDnsActive()).append("\nServidor DNS privado: ").append(lp.getPrivateDnsServerName()).append("\nDNS exibidos são os configurados na interface; apps com DoH próprio podem usar outros.");
+        return s.toString();
+    }
+    private String fetch(String url) throws Exception {
+        Network n=cm.getActiveNetwork(); if(n==null) throw new IOException("Sem rede ativa");
+        HttpURLConnection c=(HttpURLConnection)n.openConnection(new URL(url));
+        c.setConnectTimeout(5000); c.setReadTimeout(5000); c.setInstanceFollowRedirects(false);
+        try {
+            if(c.getResponseCode()!=200) throw new IOException("HTTP "+c.getResponseCode());
+            try(InputStream in=c.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
+                byte[] b=new byte[2048]; int len; while((len=in.read(b))!=-1) {out.write(b,0,len); if(out.size()>65536) throw new IOException("Resposta excessiva");}
+                return out.toString(StandardCharsets.UTF_8.name());
+            }
+        } finally {c.disconnect();}
+    }
+    private String queryPublicAddress(String label,String url,StringBuilder output) {
+        try {
+            String address=fetch(url).trim();
+            output.append(label).append(": ").append(address).append('\n');
+            return address;
+        } catch(Exception e) {
+            output.append(label).append(": consulta indisponível (não comprova ausência dessa família)\n");
+            return "Indisponível";
+        }
+    }
+    private void permissions() {
+        ArrayList<String> p=new ArrayList<>(Arrays.asList(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));
+        if(Build.VERSION.SDK_INT>=33) p.add(Manifest.permission.NEARBY_WIFI_DEVICES);
+        requestPermissions(p.toArray(new String[0]),20);
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] p,int[] grants) {
+        super.onRequestPermissionsResult(request,p,grants);
+        if(request==20) {
+            boolean granted=checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;
+            if(granted&&tab==1) scanWifi();
+            else if(tab==1) Toast.makeText(this,"Sem localização, o Android pode ocultar as redes próximas.",Toast.LENGTH_LONG).show();
+            return;
+        }
+        display("Permissões atualizadas.");
+    }
+    @SuppressWarnings("deprecation") private String wifi() {
+        WifiInfo w=wm.getConnectionInfo(); if(w==null) return "Wi-Fi indisponível.";
+        int f=w.getFrequency();
+        String band=f>=5925&&f<=7125?"6 GHz":f>=4900&&f<5925?"5 GHz":f>=2400&&f<=2500?"2,4 GHz":"Indisponível/outra";
+        String standard=switch(w.getWifiStandard()) {case 1->"802.11 legado";case 4->"Wi-Fi 4 / 802.11n";case 5->"Wi-Fi 5 / 802.11ac";case 6->"Wi-Fi 6 ou 6E / 802.11ax";case 7->"802.11ad / 60 GHz";case 8->"Wi-Fi 7 / 802.11be";default->"Não informado";};
+        return "SSID: "+w.getSSID()+"\nBSSID: "+w.getBSSID()+"\nRSSI: "+(w.getRssi()==-127?"indisponível":w.getRssi()+" dBm")+"\nBanda: "+band+"\nFrequência: "+f+" MHz\nCanal primário: "+channel(f)+"\nPadrão: "+standard+"\nTaxa PHY TX: "+w.getTxLinkSpeedMbps()+" Mbps\nTaxa PHY RX: "+w.getRxLinkSpeedMbps()+" Mbps\nMIMO/NSS: não disponibilizado por API pública universal.\nTaxa PHY não é velocidade de internet.";
+    }
+    static int channel(int f) { return NetUtils.channel(f); }
+    static String width(int w) { return NetUtils.width(w); }
+    @SuppressWarnings("deprecation") private String scanResults() {
+        List<ScanResult> nets=new ArrayList<>(wm.getScanResults()); nets.sort((a,b)->Integer.compare(b.level,a.level));
+        StringBuilder s=new StringBuilder("Redes retornadas: "+nets.size()+"\nIdade informa se o resultado está em cache. Largura anunciada pelo AP.\n\n");
+        for(ScanResult r:nets) s.append(r.SSID.isEmpty()?"<oculto>":r.SSID).append("\n").append(r.BSSID).append(" • ").append(r.level).append(" dBm\n").append(r.frequency).append(" MHz • canal ").append(channel(r.frequency)).append(" • ").append(width(r.channelWidth)).append(" MHz\n").append(r.capabilities).append("\nIdade: ").append(Math.max(0,(SystemClock.elapsedRealtime()*1000-r.timestamp)/1000000)).append(" s\n\n");
+        return s.toString();
+    }
+    private void clearScan() {
+        if(scanTimeout!=null) handler.removeCallbacks(scanTimeout);
+        if(scanReceiver!=null) { try {unregisterReceiver(scanReceiver);}catch(Exception ignored){} scanReceiver=null; }
+    }
+    private void scanWifi() {
+        clearScan();
+        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) {
+            if(pullRefresh!=null) pullRefresh.setRefreshing(false);
+            permissions(); return;
+        }
+        android.location.LocationManager location=getSystemService(android.location.LocationManager.class);
+        if(location!=null&&!location.isLocationEnabled()) {
+            if(pullRefresh!=null) pullRefresh.setRefreshing(false);
+            Toast.makeText(this,"Ative a localização do Android para buscar redes Wi-Fi.",Toast.LENGTH_LONG).show(); return;
+        }
+        // A busca Wi-Fi não usa 'busy': o usuário pode trocar de aba enquanto o Android procura redes.
+        scanReceiver=new BroadcastReceiver() { @Override public void onReceive(Context c,Intent i) {
+            clearScan();
+            try { wifiNetworks=new ArrayList<>(wm.getScanResults()); if(tab==1&&!busy) show(1); }
+            catch(Exception e) { display("Leitura negada: "+e.getMessage()); }
+        }};
+        if(Build.VERSION.SDK_INT>=33) registerReceiver(scanReceiver,new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION),Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(scanReceiver,new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION));
+        try {
+            if(!wm.startScan()) {
+                clearScan(); if(pullRefresh!=null) pullRefresh.setRefreshing(false);
+                Toast.makeText(this,"O Android limitou a atualização; mostrando redes disponíveis em cache.",Toast.LENGTH_LONG).show(); return;
+            }
+            if(result!=null) result.setText("Buscando redes…");
+            scanTimeout=()->{clearScan(); loadWifiScanCache(); if(tab==1&&!busy) { show(1); Toast.makeText(this,"Tempo de busca excedido; exibindo resultados em cache.",Toast.LENGTH_LONG).show(); }};
+            handler.postDelayed(scanTimeout,15000);
+        }catch(Exception e) {
+            clearScan(); if(pullRefresh!=null) pullRefresh.setRefreshing(false);
+            display("Busca indisponível: "+e.getMessage());
+        }
+    }
+    private String command(List<String> args,int timeout) throws Exception {
+        java.lang.Process p=new ProcessBuilder(args).redirectErrorStream(true).start(); processes.add(p);
+        ByteArrayOutputStream output=new ByteArrayOutputStream();
+        Thread reader=new Thread(()-> { try(InputStream in=p.getInputStream()) {byte[] b=new byte[1024];int n;while((n=in.read(b))!=-1) if(output.size()<60000) output.write(b,0,n);}catch(IOException ignored){} });
+        reader.start();
+        try {
+            boolean ended=p.waitFor(timeout,TimeUnit.SECONDS); if(!ended)p.destroyForcibly(); reader.join(1000);
+            return output.toString("UTF-8")+(ended?"\nCódigo de saída: "+p.exitValue():"\nTeste interrompido pelo limite de tempo.");
+        } finally {p.destroy();processes.remove(p);}
+    }
+    private String ping(String host) throws Exception {
+        // /system/bin/ping só envia ICMPv4; IPv6 literal precisa do ping6.
+        boolean v6=NetUtils.isIpv6Literal(host);
+        File binary=new File(v6?"/system/bin/ping6":"/system/bin/ping");
+        if(!binary.canExecute()) return (v6?"ping6":"ping")+" indisponível neste Android.";
+        return "Ping"+(v6?" IPv6":"")+" • rede padrão do sistema\n"+command(Arrays.asList(binary.getAbsolutePath(),"-c","4","-W","2",host),14);
+    }
+    private String trace(String host) throws Exception {
+        if(NetUtils.isIpv6Literal(host)) return "Traceroute IPv6 ainda não implementado nesta versão. Use um IPv4 ou domínio com registro A.";
+        StringBuilder route=new StringBuilder("Traceroute para ").append(host).append(" • até 24 saltos\n");
+        route.append("Cada salto usa uma sonda ICMP com TTL crescente. Roteadores podem ocultar respostas.\n\n");
+        for(int ttl=1;ttl<=24;ttl++) {
+            if(Thread.currentThread().isInterrupted()) break;
+            String output=command(Arrays.asList("/system/bin/ping","-n","-c","1","-W","1","-t",String.valueOf(ttl),host),3);
+            java.util.regex.Matcher expired=java.util.regex.Pattern.compile("(?m)^From\\s+([^:]+):.*(?:Time to live exceeded|Time exceeded)",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(output);
+            java.util.regex.Matcher reached=java.util.regex.Pattern.compile("(?m)^\\d+ bytes from ([^: ]+)").matcher(output);
+            java.util.regex.Matcher timing=java.util.regex.Pattern.compile("time[=<]([0-9.]+)\\s*ms").matcher(output);
+            route.append(String.format(Locale.US,"%2d  ",ttl));
+            if(expired.find()) {
+                route.append(expired.group(1).trim());
+                if(timing.find()) route.append("  ").append(timing.group(1)).append(" ms");
+                route.append('\n');
+            } else if(reached.find()) {
+                route.append(reached.group(1));
+                if(timing.find()) route.append("  ").append(timing.group(1)).append(" ms");
+                route.append("  • destino\n");
+                return route.toString();
+            } else if(output.contains("Operation not permitted")||output.contains("Permission denied")) {
+                route.append("sonda bloqueada pelo Android/permissões\n");
+                return route.toString();
+            } else route.append("*  sem resposta no limite de 1 s\n");
+        }
+        return route.append("\nFim do limite de 24 saltos; o destino pode estar filtrando ICMP.").toString();
+    }
+    private void refreshPublicAddresses() {
+        final int request=++publicAddressRequest;
+        publicIpv4Value.setText("Consultando…"); publicIpv6Value.setText("Consultando…");
+        worker.execute(()-> {
+            StringBuilder ignored=new StringBuilder();
+            String ipv4=queryPublicAddress("IPv4 externo","https://api4.ipify.org",ignored);
+            String ipv6=queryPublicAddress("IPv6 externo","https://api6.ipify.org",ignored);
+            runOnUiThread(()-> {
+                if(isDestroyed()||tab!=0||request!=publicAddressRequest) return;
+                publicIpv4Value.setText(ipv4);
+                publicIpv6Value.setText(ipv6);
+            });
+        });
+    }
+    private String resolve(String host) throws Exception {
+        Network network=cm.getActiveNetwork(); if(network==null) throw new IOException("Sem rede ativa");
+        StringBuilder s=new StringBuilder("Resolução pelo DNS da rede ativa:\n");
+        for(InetAddress a:network.getAllByName(host)) s.append(a instanceof Inet4Address?"A: ":"AAAA: ").append(a.getHostAddress()).append('\n');
+        return s.toString();
+    }
+    private String portScan(String host,List<Integer> ports) throws Exception {
+        Network network=cm.getActiveNetwork(); if(network==null) throw new IOException("Sem rede ativa");
+        InetAddress address=network.getAllByName(host)[0];
+        StringBuilder s=new StringBuilder("TCP • "+address.getHostAddress()+"\nPrimeiro endereço retornado pelo DNS; informe IP literal para escolher a família.\n");
+        for(int port:ports) {
+            if(Thread.currentThread().isInterrupted()) break;
+            try(Socket socket=network.getSocketFactory().createSocket()) {socket.connect(new InetSocketAddress(address,port),800);s.append(port).append(": ABERTA\n");}
+            catch(SocketTimeoutException e) {s.append(port).append(": sem resposta/filtrada\n");}
+            catch(ConnectException e) {s.append(port).append(": conexão recusada ou inacessível\n");}
+            catch(IOException e) {s.append(port).append(": erro de rede\n");}
+        }
+        return s.toString();
+    }
+    private String discover() throws Exception {
+        Network network=cm.getActiveNetwork(); if(network==null) throw new IOException("Sem rede ativa");
+        NetworkCapabilities cap=cm.getNetworkCapabilities(network);
+        if(cap==null||cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)||(!cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)&&!cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) return "Conecte à rede local por Wi-Fi ou Ethernet, com VPN desligada.";
+        LinkProperties lp=cm.getLinkProperties(network); LinkAddress v4=null;
+        if(lp!=null)for(LinkAddress a:lp.getLinkAddresses())if(a.getAddress() instanceof Inet4Address){v4=a;break;}
+        if(v4==null)return "Sem endereço IPv4 local; descoberta IPv6 não implementada.";
+        int prefix=v4.getPrefixLength();if(prefix<24||prefix>30)return "Sub-rede /"+prefix+" fora do limite desta versão (suporta /24 a /30). Não truncamos a rede para evitar inventário incompleto sem aviso.";
+        byte[] bytes=v4.getAddress().getAddress(); long ip=0;for(byte b:bytes)ip=(ip<<8)|(b&255);
+        long mask=(0xffffffffL<<(32-prefix))&0xffffffffL, base=ip&mask, end=base+(1L<<(32-prefix))-1;
+        final long own=ip; final List<Future<String>> jobs=new ArrayList<>();
+        for(long current=base+1;current<end;current++) {
+            final long target=current;
+            jobs.add(probes.submit(()-> {
+                String addr=((target>>24)&255)+"."+((target>>16)&255)+"."+((target>>8)&255)+"."+(target&255);
+                if(target==own)return addr+" • este aparelho";
+                for(int port:new int[]{80,443,22,445,8080}) {
+                    try(Socket s=network.getSocketFactory().createSocket()) {s.connect(new InetSocketAddress(addr,port),180);return addr+" • TCP "+port+" respondeu";}
+                    catch(ConnectException e){if(e.getCause() instanceof android.system.ErrnoException && ((android.system.ErrnoException)e.getCause()).errno==android.system.OsConstants.ECONNREFUSED)return addr+" • TCP recusado (host respondeu)";}
+                    catch(IOException ignored){}
+                }
+                // ICMP probing is best effort and may be blocked by Android or the target.
+                try { if(InetAddress.getByName(addr).isReachable(NetworkInterface.getByName(lp.getInterfaceName()),1,250))return addr+" • respondeu à sondagem"; } catch(Exception ignored){}
+                return null;
+            }));
+        }
+        StringBuilder s=new StringBuilder("Sub-rede: "+v4+"\nDispositivos que responderam:\n");int found=0;
+        try {for(Future<String> j:jobs){String r=j.get(35,TimeUnit.SECONDS);if(r!=null){s.append(r).append('\n');found++;}}}
+        finally {for(Future<String> j:jobs)if(!j.isDone())j.cancel(true);}
+        return s+"\nEncontrados: "+found+"\nOutros dispositivos podem estar silenciosos ou isolados. MAC, fabricante e meio físico não disponíveis nesta sondagem.";
+    }
+    private void pick(boolean qr) {
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.setType("image/*");intent.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(intent,qr?PICK_QR:PICK_TEXT);
+    }
+    private void capture(boolean qr) {
+        try {
+            deletePhoto();
+            File dir=new File(getCacheDir(),"captures"); if(!dir.exists()&&!dir.mkdirs())throw new IOException("Cache indisponível");
+            File file=File.createTempFile("photo-",".jpg",dir); photoPath=file.getAbsolutePath();
+            photo=FileProvider.getUriForFile(this,getPackageName()+".files",file);photoQr=qr;
+            Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);i.putExtra(MediaStore.EXTRA_OUTPUT,photo);i.setClipData(ClipData.newRawUri("Foto",photo));
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivityForResult(i,PHOTO);
+        } catch(Exception e) {deletePhoto(); display("Câmera indisponível: "+e.getMessage());}
+    }
+    @Override protected void onActivityResult(int request,int status,Intent data) {
+        super.onActivityResult(request,status,data);
+        if(request==SAVE_WIFI) {
+            if(status!=RESULT_OK||data==null) {display("Adição da rede cancelada ou sem resultado. Confira em Ajustes Wi-Fi.");return;}
+            ArrayList<Integer> codes=data.getIntegerArrayListExtra(Settings.EXTRA_WIFI_NETWORK_RESULT_LIST);
+            display("Resultado do Android ao salvar Wi-Fi: "+codes+"\n0 = salvo; 1 = falhou; 2 = já existe. Confirme a associação na aba Wi-Fi.");return;
+        }
+        if(request==PHOTO) {
+            if(status==RESULT_OK&&photo!=null) readPhoto(photo,photoQr,true); else deletePhoto();
+            return;
+        }
+        if(status!=RESULT_OK)return;
+        if((request==PICK_TEXT||request==PICK_QR)&&data!=null&&data.getData()!=null)readPhoto(data.getData(),request==PICK_QR,false);
+    }
+    private void readPhoto(Uri uri,boolean qr,boolean temporary) {
+        final String tempPath=temporary?photoPath:null;
+        if(temporary) { photo=null; photoPath=null; }
+        if(result!=null) { result.setVisibility(View.VISIBLE); result.setText("Processando imagem…"); }
+        // fromFilePath decodifica o bitmap inteiro: fora da thread principal para não travar a tela (risco de ANR).
+        images.execute(()-> {
+            try {
+                InputImage image=InputImage.fromFilePath(this,uri);
+                if(qr) {
+                    var scanner=BarcodeScanning.getClient();
+                    scanner.process(image).addOnSuccessListener(codes->{
+                        if(isDestroyed()) return;
+                        for(Barcode code:codes)if(code.getWifi()!=null){offerWifi(code.getWifi());return;}
+                        display("Nenhum QR Code de Wi-Fi legível nesta foto.");
+                    }).addOnFailureListener(e->display("Falha no QR: "+e.getMessage())).addOnCompleteListener(t->{scanner.close(); deleteQuietly(tempPath);});
+                } else {
+                    var recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+                    recognizer.process(image).addOnSuccessListener(t->display(t.getText().isEmpty()?"Nenhum texto reconhecido.":"Texto extraído (revise):\n"+t.getText()))
+                        .addOnFailureListener(e->display("Falha no OCR: "+e.getMessage())).addOnCompleteListener(t->{recognizer.close(); deleteQuietly(tempPath);});
+                }
+            } catch(Exception e) {
+                deleteQuietly(tempPath);
+                runOnUiThread(()->display("Não foi possível ler a imagem: "+e.getMessage()));
+            }
+        });
+    }
+    private void offerWifi(Barcode.WiFi wifi) {
+        String ssid=wifi.getSsid();if(ssid==null||ssid.isEmpty()){display("QR sem SSID.");return;}
+        new AlertDialog.Builder(this).setTitle("Adicionar rede Wi-Fi?").setMessage(ssid+"\nO Android pedirá confirmação. A senha não será incluída no relatório.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Continuar",(d,w)->{
+                try {
+                    WifiNetworkSuggestion.Builder builder=new WifiNetworkSuggestion.Builder().setSsid(ssid);
+                    if(wifi.getEncryptionType()==Barcode.WiFi.TYPE_WPA)builder.setWpa2Passphrase(Objects.requireNonNull(wifi.getPassword()));
+                    else if(wifi.getEncryptionType()!=Barcode.WiFi.TYPE_OPEN){display("Segurança não suportada nesta versão. Abra os ajustes Wi-Fi.");return;}
+                    ArrayList<WifiNetworkSuggestion> suggestions=new ArrayList<>();suggestions.add(builder.build());
+                    Intent intent=new Intent(Settings.ACTION_WIFI_ADD_NETWORKS);intent.putParcelableArrayListExtra(Settings.EXTRA_WIFI_NETWORK_LIST,suggestions);startActivityForResult(intent,SAVE_WIFI);
+                } catch(Exception e){display("Não foi possível adicionar Wi-Fi: "+e.getClass().getSimpleName());}
+            }).show();
+    }
+    @Override protected void onDestroy() {
+        stopBonjourScan();clearScan();handler.removeCallbacksAndMessages(null);worker.shutdownNow();scanWorker.shutdownNow();images.shutdownNow();probes.shutdownNow();vendorWorker.shutdownNow();
+        for(java.lang.Process p:processes)p.destroyForcibly();super.onDestroy();
+    }
+}
