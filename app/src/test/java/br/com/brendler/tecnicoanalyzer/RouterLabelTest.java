@@ -126,6 +126,22 @@ public class RouterLabelTest {
         check(RouterLabel.parse(lines),"CLARO_B39C1D","xH7uy#u7fk","192.168.1.1","CLARO_B39C1D","YkXhtzNASfU9xAh");
     }
 
+    @Test public void ocrReal_zteZ1320_celular_usuarioComZero() {
+        // POCO X5 Pro: "USUÁRIO" lido como "USUÁRI0" e o usuário como "CLARO_8391D".
+        ocr("D-SN:ZTE3A8TR7R18983",100,1225,700,1270); ocr("IP: 192.168.1.1",95,1340,520,1385);
+        ocr("USUÁRI0: CLARO_8391D",100,1400,690,1445); ocr("SENHA: YkXhtzNASFU9xAh",110,1460,700,1505);
+        ocr("SSID: CLARO_B39C1D",120,1520,610,1565); ocr("SENHA: xH7uy#u7 fk",130,1580,570,1625);
+        check(RouterLabel.parse(lines),"CLARO_B39C1D","xH7uy#u7fk","192.168.1.1","CLARO_B39C1D","YkXhtzNASFU9xAh");
+    }
+
+    @Test public void senhaSemDonoAntesDoSsidEhDeAcesso() {
+        // Rótulo "Usuário" ilegível (não reconhecido): a 1ª senha não pode virar a senha Wi-Fi.
+        L("IP: 192.168.1.1",20,180); L("U%%RIO CLARO_5372F8",20,195); L("SENHA: K4CzZTuRKfykCfh",20,210);
+        L("SSID: CLARO_5372F8",20,225); L("SENHA: ZA7tLAkL2h",20,240);
+        RouterLabel r=RouterLabel.parse(lines);
+        assertEquals("ZA7tLAkL2h",r.wifiPassword); assertEquals("K4CzZTuRKfykCfh",r.adminPassword);
+    }
+
     @Test public void naoSeparaSenhaDaRede() {
         ocr("SENHA DA REDE: abcdefgh12",10,10,300,40);
         assertEquals("abcdefgh12",RouterLabel.parse(lines).wifiPassword);

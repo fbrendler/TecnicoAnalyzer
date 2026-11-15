@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
         }
         // Mesmo comportamento edge-to-edge em Android 11–14 e 15+; os insets são aplicados em show().
         getWindow().setDecorFitsSystemWindows(false);
+        if(state==null) purgeOldLabelPhotos();
         show(startTab);
         // Só depois de setContentView (em show) a janela tem DecorView; antes disso getInsetsController() lança NPE.
         applySystemBars();
@@ -223,6 +224,11 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.39",
+            "Etiqueta do roteador: depois de \"Conectar ao Wi-Fi\", o app espera a conexão e pergunta se quer acessar as configurações, sem fotografar de novo.\n"
+            + "A última etiqueta lida fica na aba Câmera (Acessar configurações / Ver dados) até fechar o app ou descartar.\n"
+            + "Fotos de etiqueta tiradas pelo app ficam na galeria (álbum Técnico Analyzer) e são apagadas automaticamente após 10 dias.\n"
+            + "Aba Câmera reorganizada: etiqueta em destaque; QR Code Wi-Fi e texto como opções compactas (Câmera / Galeria)."},
         {"0.38",
             "Câmera: novo \"Fotografar etiqueta do roteador\". Reconhece rede Wi-Fi, senha Wi-Fi, IP de acesso, usuário e senha (ZTE, Sagemcom, KAON, MitraStar).\n"
             + "Depois da foto: conectar ao Wi-Fi ou acessar a página de configuração com usuário e senha já preenchidos.\n"
@@ -997,15 +1003,7 @@ public class MainActivity extends Activity {
             if(deviceDetail&&selectedDevice!=null) addDeviceDetailUi(selectedDevice);
             else addDeviceScanUi();
         } else if(index==4) {
-            // Etiqueta do roteador primeiro: é o uso mais comum em campo.
-            primary(button("Fotografar etiqueta do roteador",()->capture(MODE_LABEL)));
-            button("Abrir foto de etiqueta",()->pick(MODE_LABEL));
-            note("Lê rede Wi-Fi, senha Wi-Fi, IP, usuário e senha de acesso da etiqueta (ZTE, Sagemcom, KAON, MitraStar e outros). Depois pergunta se quer conectar ao Wi-Fi ou abrir a página de configuração com o login já preenchido.");
-            primary(button("Fotografar QR Code Wi-Fi",()->capture(MODE_QR)));
-            button("Abrir foto de QR Code Wi-Fi",()->pick(MODE_QR));
-            button("Fotografar e extrair texto",()->capture(MODE_TEXT));
-            button("Extrair texto de uma imagem",()->pick(MODE_TEXT));
-            note("OCR e QR processados no aparelho pelo ML Kit. Conexão Wi-Fi exige confirmação do Android. WPA/WPA2 pessoal e redes abertas; WEP e redes corporativas não implementados. Fotos tiradas pelo app são apagadas após a leitura; senhas não entram no relatório.");
+            addCameraUi();
         } else if(index==5) {
             addAboutUi();
         }
@@ -1013,7 +1011,7 @@ public class MainActivity extends Activity {
         result.setTypeface(android.graphics.Typeface.MONOSPACE); result.setTextIsSelectable(true);
         result.setBackground(roundRect(c.surfaceAlt,dp(12),c.border)); result.setPadding(dp(14),dp(12),dp(14),dp(12));
         LinearLayout.LayoutParams resultLp=new LinearLayout.LayoutParams(-1,-2); resultLp.topMargin=dp(12); result.setLayoutParams(resultLp);
-        if(index==0||index==1||index==3||index==5) result.setVisibility(View.GONE);
+        if(index==0||index==1||index==3||index==4||index==5) result.setVisibility(View.GONE); // Câmera: aparece só com resultado
         body.addView(result);
         if(index==1&&!wifiDetail&&!wifiAutoScanAttempted) {
             wifiAutoScanAttempted=true;
@@ -1413,7 +1411,7 @@ public class MainActivity extends Activity {
     }
     private void display(String s) {
         if(isDestroyed()) return;
-        result.setText(s);
+        result.setText(s); result.setVisibility(View.VISIBLE);
         report.append("\n[ ").append(new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale.getDefault()).format(new Date())).append(" ]\n").append(s).append('\n');
         if(report.length()>100000) report.delete(0,report.length()-100000);
     }
@@ -1473,6 +1471,11 @@ public class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] p,int[] grants) {
         super.onRequestPermissionsResult(request,p,grants);
+        if(request==21) { // pedida ao conectar à rede da etiqueta: segue a conexão com ou sem a permissão
+            Runnable next=afterLocationPermission; afterLocationPermission=null;
+            if(next!=null) next.run();
+            return;
+        }
         if(request==20) {
             boolean granted=checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;
             if(granted&&tab==1) scanWifi();
@@ -1683,6 +1686,11 @@ public class MainActivity extends Activity {
         // fromFilePath decodifica o bitmap inteiro: fora da thread principal para não travar a tela (risco de ANR).
         images.execute(()-> {
             try {
+                // Foto de etiqueta tirada pelo app: guarda uma cópia na galeria para conferir depois.
+                if(mode==MODE_LABEL&&tempPath!=null) {
+                    String saved=saveLabelToGallery(new File(tempPath));
+                    runOnUiThread(()->Toast.makeText(this,saved==null?"Não foi possível salvar a foto na galeria.":"Foto salva na galeria ("+saved+").",Toast.LENGTH_SHORT).show());
+                }
                 InputImage image=InputImage.fromFilePath(this,uri);
                 if(mode==MODE_LABEL) {
                     // Texto e QR na mesma foto: o QR (quando é de Wi-Fi) é exato e prevalece sobre o OCR.
@@ -1771,7 +1779,7 @@ public class MainActivity extends Activity {
         EditText adminPass=dialogField(form,"Senha de acesso",label.adminPassword,true);
         TextView hint=new TextView(this); hint.setTextSize(12); hint.setPadding(0,dp(10),0,0);
         hint.setText((label.wifiFromQr?"Rede e senha Wi-Fi lidas do QR Code. ":"")
-            +"Confira os campos: na leitura da foto, 0/O e 1/l/I podem se confundir. Os dados não são salvos nem vão para o relatório.");
+            +"Confira os campos: na leitura da foto, 0/O, 1/l/I e símbolos como $ podem se confundir. Senhas não vão para o relatório.");
         form.addView(hint);
         // Ações dentro da caixa (não nos botões do AlertDialog): em tela estreita o Android empilha os botões
         // e o terceiro some abaixo da tela. Aqui eles rolam junto com os campos.
@@ -1790,22 +1798,216 @@ public class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.addView(form);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Etiqueta do roteador").setView(scroll)
             .setNegativeButton("Cancelar",null).create();
+        // Os valores editados ficam guardados (só em memória) para não precisar fotografar de novo.
+        Runnable keep=()->{
+            label.ssid=ssid.getText().toString().trim(); label.wifiPassword=wifiPass.getText().toString();
+            label.ip=RouterLabel.cleanIp(ip.getText().toString()); label.user=user.getText().toString().trim();
+            label.adminPassword=adminPass.getText().toString();
+        };
+        boolean reopened=label==lastLabel;
+        lastLabel=label; lastLabelText=rawText;
+        dialog.setOnDismissListener(d->{ keep.run(); if(tab==4) show(4); }); // atualiza o atalho na aba Câmera
         // Validam antes de fechar a caixa, para o técnico corrigir o campo sem perder o resto.
         connect.setOnClickListener(v->{
-            String error=connectWifi(ssid.getText().toString().trim(),wifiPass.getText().toString());
-            if(error!=null) Toast.makeText(this,error,Toast.LENGTH_LONG).show(); else dialog.dismiss();
+            keep.run();
+            if(label.ssid.isEmpty()) { Toast.makeText(this,"Informe o nome da rede Wi-Fi.",Toast.LENGTH_LONG).show(); return; }
+            Runnable go=()->{
+                Network before=wifiNetwork();
+                String error=connectWifi(label.ssid,label.wifiPassword);
+                if(error!=null) { Toast.makeText(this,error,Toast.LENGTH_LONG).show(); return; }
+                awaitLabelConnection(before);
+            };
+            dialog.dismiss();
+            // Sem localização o Android esconde o nome da rede e o app não confirma a conexão: pede antes.
+            if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) {
+                afterLocationPermission=go;
+                ArrayList<String> p=new ArrayList<>(Arrays.asList(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));
+                if(Build.VERSION.SDK_INT>=33) p.add(Manifest.permission.NEARBY_WIFI_DEVICES);
+                requestPermissions(p.toArray(new String[0]),21);
+            } else go.run();
         });
         configure.setOnClickListener(v->{
-            String address=RouterLabel.cleanIp(ip.getText().toString());
-            if(address.isEmpty()) { Toast.makeText(this,"Informe o IP da página de configuração (ex.: 192.168.0.1).",Toast.LENGTH_LONG).show(); return; }
-            RouterLabel target=new RouterLabel();
-            target.ssid=ssid.getText().toString().trim(); target.wifiPassword=wifiPass.getText().toString();
-            target.ip=address; target.user=user.getText().toString().trim(); target.adminPassword=adminPass.getText().toString();
-            dialog.dismiss(); openRouter(target);
+            keep.run();
+            if(label.ip.isEmpty()) { Toast.makeText(this,"Informe o IP da página de configuração (ex.: 192.168.0.1).",Toast.LENGTH_LONG).show(); return; }
+            dialog.setOnDismissListener(null); dialog.dismiss(); openRouter(copyOf(label),false);
         });
         dialog.show();
-        display("Etiqueta lida: rede "+(label.ssid.isEmpty()?"não encontrada":label.ssid)+" • IP "+(label.ip.isEmpty()?"não encontrado":label.ip)
+        if(!reopened) display("Etiqueta lida: rede "+(label.ssid.isEmpty()?"não encontrada":label.ssid)+" • IP "+(label.ip.isEmpty()?"não encontrado":label.ip)
             +(label.user.isEmpty()?"":" • usuário "+label.user)+"\nSenhas omitidas no relatório.");
+    }
+
+    // ---------- Última etiqueta: esperar a conexão e oferecer a configuração ----------
+
+    /** Última etiqueta lida nesta sessão (somente em memória; some ao fechar o app). */
+    private RouterLabel lastLabel;
+    private String lastLabelText="";
+    private ConnectivityManager.NetworkCallback connectWatcher;
+    private Network networkBeforeConnect;
+    private boolean awaitingLabelConnection;
+    /** Continuação de "Conectar ao Wi-Fi" depois da resposta ao pedido de localização. */
+    private Runnable afterLocationPermission;
+
+    private static RouterLabel copyOf(RouterLabel l) {
+        RouterLabel c=new RouterLabel();
+        c.ssid=l.ssid; c.wifiPassword=l.wifiPassword; c.ip=l.ip; c.user=l.user; c.adminPassword=l.adminPassword; c.wifiFromQr=l.wifiFromQr;
+        return c;
+    }
+    /** Depois de "Conectar ao Wi-Fi": observa o Wi-Fi e, quando o aparelho entrar na rede da etiqueta, oferece a configuração. */
+    private void awaitLabelConnection(Network before) {
+        stopConnectWatcher();
+        networkBeforeConnect=before; awaitingLabelConnection=true;
+        connectWatcher=new ConnectivityManager.NetworkCallback() {
+            @Override public void onLinkPropertiesChanged(Network network,LinkProperties lp) { runOnUiThread(MainActivity.this::checkLabelConnection); }
+        };
+        try { cm.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),connectWatcher); }
+        catch(Exception e) { connectWatcher=null; }
+    }
+    private void stopConnectWatcher() {
+        if(connectWatcher!=null) { try { cm.unregisterNetworkCallback(connectWatcher); } catch(Exception ignored) { } connectWatcher=null; }
+    }
+    private void checkLabelConnection() {
+        if(!awaitingLabelConnection||lastLabel==null||isDestroyed()) return;
+        Network now=wifiNetwork();
+        if(now==null||gatewayOf(now).isEmpty()) return; // ainda conectando
+        String ssid=connectedSsid();
+        // Só oferece com o nome da rede confirmado. Sem a permissão de localização o Android esconde o nome e
+        // não dá para saber se a conexão deu certo (ex.: senha errada e volta para a rede anterior com o mesmo IP
+        // de gateway): nesse caso fica o atalho da aba Câmera, que conecta direto à rede da etiqueta.
+        if(ssid.isEmpty()||!ssid.equalsIgnoreCase(lastLabel.ssid)) return;
+        awaitingLabelConnection=false; stopConnectWatcher();
+        RouterLabel target=copyOf(lastLabel);
+        new AlertDialog.Builder(this).setTitle("Conectado a "+ssid)
+            .setMessage("Abrir a página de configuração "+(target.ip.isEmpty()?"do roteador":target.ip)+" com o usuário e a senha da etiqueta?")
+            .setPositiveButton("Acessar configurações",(d,w)->openRouter(target,true))
+            .setNegativeButton("Agora não",null).show();
+    }
+    /**
+     * Copia a foto da etiqueta para a galeria (Pictures/Técnico Analyzer) pelo MediaStore — sem permissão de
+     * armazenamento no Android 10+. Retorna o nome do arquivo salvo ou null se falhar.
+     */
+    private String saveLabelToGallery(File source) {
+        String name="etiqueta_"+new java.text.SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(new Date())+".jpg";
+        ContentResolver resolver=getContentResolver();
+        ContentValues values=new ContentValues();
+        values.put(MediaStore.Images.Media.DISPLAY_NAME,name);
+        values.put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg");
+        values.put(MediaStore.Images.Media.RELATIVE_PATH,Environment.DIRECTORY_PICTURES+"/Técnico Analyzer");
+        values.put(MediaStore.Images.Media.IS_PENDING,1);
+        Uri target=null;
+        try {
+            target=resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+            if(target==null) return null;
+            try(InputStream in=new FileInputStream(source); OutputStream out=resolver.openOutputStream(target)) {
+                if(out==null) throw new IOException("sem saída");
+                in.transferTo(out);
+            }
+            values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0);
+            resolver.update(target,values,null,null);
+            return name;
+        } catch(Exception e) {
+            if(target!=null) try { resolver.delete(target,null,null); } catch(Exception ignored) { }
+            return null;
+        }
+    }
+    private static final long LABEL_PHOTO_DAYS=10;
+    /**
+     * Apaga da galeria as fotos de etiqueta com mais de 10 dias (contêm senhas). Só alcança arquivos criados
+     * por esta instalação do app: sem permissão de leitura, o MediaStore lista apenas os nossos.
+     */
+    private void purgeOldLabelPhotos() {
+        images.execute(()->{
+            long limit=System.currentTimeMillis()/1000-LABEL_PHOTO_DAYS*24*60*60;
+            String where=MediaStore.Images.Media.RELATIVE_PATH+"=? AND "+MediaStore.Images.Media.DATE_ADDED+"<?";
+            String[] args={Environment.DIRECTORY_PICTURES+"/Técnico Analyzer/",String.valueOf(limit)};
+            try(android.database.Cursor cur=getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.Images.Media._ID},where,args,null)) {
+                if(cur==null) return;
+                while(cur.moveToNext()) {
+                    Uri item=ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,cur.getLong(0));
+                    try { getContentResolver().delete(item,null,null); } catch(Exception ignored) { } // não é nossa: fica
+                }
+            } catch(Exception ignored) { }
+        });
+    }
+    /** Aba Câmera: etiqueta do roteador em destaque; QR Code e texto como opções compactas. */
+    private void addCameraUi() {
+        // Cartão principal: etiqueta do roteador (uso mais comum em campo).
+        LinearLayout hero=new LinearLayout(this); hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setPadding(dp(16),dp(14),dp(16),dp(12)); hero.setBackground(roundRect(c.surface,dp(16),c.border));
+        TextView title=text("Etiqueta do roteador",18); title.setTypeface(null,android.graphics.Typeface.BOLD); title.setTextColor(c.text);
+        TextView sub=text("Rede, senhas, IP e login em uma foto. Depois: conectar ao Wi-Fi e abrir a configuração já logado.",13);
+        sub.setTextColor(c.textSecondary); sub.setPadding(0,dp(2),0,dp(12));
+        Button shoot=new Button(this); shoot.setText("Fotografar etiqueta"); styleButton(shoot,true);
+        shoot.setOnClickListener(v->capture(MODE_LABEL));
+        TextView gallery=text("Escolher foto da galeria",14); gallery.setTextColor(c.link); gallery.setGravity(Gravity.CENTER);
+        gallery.setPadding(0,dp(12),0,dp(2)); gallery.setOnClickListener(v->pick(MODE_LABEL));
+        title.setPadding(0,0,0,0);
+        hero.addView(title); hero.addView(sub); hero.addView(shoot,new LinearLayout.LayoutParams(-1,-2)); hero.addView(gallery,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams heroLp=new LinearLayout.LayoutParams(-1,-2); heroLp.bottomMargin=dp(8);
+        body.addView(hero,heroLp);
+        addLastLabelCard();
+        // Outras leituras: uma linha por tipo, com Câmera e Galeria lado a lado.
+        section("Outras leituras");
+        LinearLayout list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
+        list.setBackground(roundRect(c.surface,dp(14),c.border));
+        list.addView(cameraOption("QR Code Wi-Fi","Conecta à rede do QR",MODE_QR));
+        View divider=new View(this); divider.setBackgroundColor(c.divider);
+        LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(-1,dp(1)); dl.leftMargin=dp(14); dl.rightMargin=dp(14);
+        list.addView(divider,dl);
+        list.addView(cameraOption("Extrair texto","Copia o texto de uma foto",MODE_TEXT));
+        body.addView(list,new LinearLayout.LayoutParams(-1,-2));
+        TextView privacy=text("Tudo é processado no aparelho. Fotos de etiqueta ficam no álbum Técnico Analyzer da galeria por 10 dias (contêm senhas); as demais são apagadas após a leitura. Senhas não entram no relatório.",12);
+        privacy.setTextColor(c.textMuted); privacy.setPadding(dp(4),dp(10),dp(4),0);
+        body.addView(privacy);
+    }
+    private View cameraOption(String label,String hint,int mode) {
+        LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(14),dp(10),dp(10),dp(10));
+        LinearLayout texts=new LinearLayout(this); texts.setOrientation(LinearLayout.VERTICAL);
+        TextView name=text(label,15); name.setTextColor(c.text); name.setTypeface(null,android.graphics.Typeface.BOLD);
+        TextView desc=text(hint,12); desc.setTextColor(c.textSecondary);
+        name.setPadding(0,0,0,0); desc.setPadding(0,dp(2),0,0);
+        texts.addView(name); texts.addView(desc);
+        row.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
+        row.addView(smallAction("Câmera",()->capture(mode)));
+        LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(-2,-2); gap.leftMargin=dp(6);
+        View g=smallAction("Galeria",()->pick(mode)); row.addView(g,gap);
+        return row;
+    }
+    private TextView smallAction(String label,Runnable action) {
+        TextView b=text(label,13); b.setTextColor(c.text); b.setTypeface(null,android.graphics.Typeface.BOLD);
+        b.setPadding(dp(12),dp(8),dp(12),dp(8)); b.setBackground(pressable(c.surfaceAlt,c.border,dp(10)));
+        b.setOnClickListener(v->action.run());
+        return b;
+    }
+    /** Atalho na aba Câmera para a última etiqueta, sem fotografar de novo. */
+    private void addLastLabelCard() {
+        if(lastLabel==null) return;
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14),dp(12),dp(14),dp(12)); card.setBackground(roundRect(c.surface,dp(14),c.border));
+        LinearLayout head=new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout texts=new LinearLayout(this); texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title=text("Última etiqueta",12); title.setTextColor(c.textSecondary);
+        TextView name=text((lastLabel.ssid.isEmpty()?"Rede não identificada":lastLabel.ssid)+(lastLabel.ip.isEmpty()?"":" • "+lastLabel.ip),16);
+        name.setTypeface(null,android.graphics.Typeface.BOLD); name.setTextColor(c.text);
+        title.setPadding(0,0,0,0); name.setPadding(0,dp(2),0,0);
+        texts.addView(title); texts.addView(name);
+        TextView discard=text("Descartar",13); discard.setTextColor(c.link); discard.setPadding(dp(12),dp(8),0,dp(8));
+        discard.setOnClickListener(v->{ lastLabel=null; lastLabelText=""; awaitingLabelConnection=false; stopConnectWatcher(); show(4); });
+        head.addView(texts,new LinearLayout.LayoutParams(0,-2,1)); head.addView(discard);
+        card.addView(head);
+        LinearLayout actions=new LinearLayout(this); actions.setPadding(0,dp(10),0,0);
+        Button configure=new Button(this); configure.setText("Acessar configurações"); styleButton(configure,true);
+        configure.setOnClickListener(v->{
+            if(lastLabel.ip.isEmpty()) { offerRouter(lastLabel,lastLabelText); return; }
+            openRouter(copyOf(lastLabel),false);
+        });
+        Button details=new Button(this); details.setText("Ver dados"); styleButton(details,false);
+        details.setOnClickListener(v->offerRouter(lastLabel,lastLabelText));
+        LinearLayout.LayoutParams half=new LinearLayout.LayoutParams(0,-2,1); half.rightMargin=dp(8);
+        actions.addView(configure,half); actions.addView(details,new LinearLayout.LayoutParams(0,-2,1));
+        card.addView(actions);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8);
+        body.addView(card,lp);
     }
     private EditText dialogField(LinearLayout form,String label,String value,boolean secret) {
         TextView title=new TextView(this); title.setText(label); title.setTextSize(12); title.setPadding(0,dp(10),0,0);
@@ -1853,11 +2055,13 @@ public class MainActivity extends Activity {
     /** Rede em que o aparelho estava antes da conexão temporária (para avisar se ele não voltar sozinho). */
     private String routerPreviousSsid="";
 
-    private void openRouter(RouterLabel target) {
+    /** @param justConnected o aparelho acabou de entrar na rede da etiqueta (mesmo que o Android esconda o nome dela). */
+    private void openRouter(RouterLabel target,boolean justConnected) {
         if(routerWeb!=null) { routerWeb.destroy(); routerWeb=null; }
         releaseRouterNetwork();
+        awaitingLabelConnection=false; stopConnectWatcher();
         routerTarget=target; routerLoaded=false; routerNetwork=null;
-        boolean onLabel=!target.ssid.isEmpty()&&target.ssid.equalsIgnoreCase(connectedSsid());
+        boolean onLabel=justConnected||!target.ssid.isEmpty()&&target.ssid.equalsIgnoreCase(connectedSsid());
         if(onLabel||target.ssid.isEmpty()||target.wifiPassword.isEmpty()) {
             routerNetwork=wifiNetwork(); routerOnLabelNetwork=onLabel;
         } else { routerPreviousSsid=connectedSsid(); requestLabelNetwork(target); }
@@ -1974,12 +2178,10 @@ public class MainActivity extends Activity {
             routerWeb.setWebViewClient(new android.webkit.WebViewClient() {
                 @Override public void onPageFinished(android.webkit.WebView view,String url) { routerFillTry=0; tryFillLogin(false); }
                 @Override public void onReceivedSslError(android.webkit.WebView view,android.webkit.SslErrorHandler handler,android.net.http.SslError error) {
-                    // Roteadores usam certificado próprio; só aceitamos com confirmação e apenas para o IP da etiqueta.
-                    if(!isRouterUrl(error.getUrl())) { handler.cancel(); return; }
-                    new AlertDialog.Builder(MainActivity.this).setTitle("Certificado do roteador")
-                        .setMessage("A página "+routerTarget.ip+" usa um certificado não verificado, comum em roteadores. Continuar?")
-                        .setPositiveButton("Continuar",(d,w)->handler.proceed()).setNegativeButton("Cancelar",(d,w)->handler.cancel())
-                        .setOnCancelListener(d->handler.cancel()).show();
+                    // Roteadores usam certificado próprio, que nunca é "verificado": aceita sem perguntar, mas só para
+                    // o IP da etiqueta e só se for endereço de rede local. Qualquer outro site continua exigindo certificado válido.
+                    if(isRouterUrl(error.getUrl())&&RouterLabel.isPrivate(routerTarget.ip)) handler.proceed();
+                    else handler.cancel();
                 }
                 @Override public void onReceivedError(android.webkit.WebView view,android.webkit.WebResourceRequest request,android.webkit.WebResourceError error) {
                     if(request.isForMainFrame()&&routerStatus!=null) routerStatus.setText("Não foi possível abrir "+routerTarget.ip+": "+error.getDescription()
@@ -2056,7 +2258,13 @@ public class MainActivity extends Activity {
         }
         super.onBackPressed();
     }
+    @Override protected void onResume() {
+        super.onResume();
+        // Voltando do painel de Wi-Fi: se já entrou na rede da etiqueta, oferece a configuração na hora.
+        handler.postDelayed(this::checkLabelConnection,800);
+    }
     @Override protected void onDestroy() {
+        stopConnectWatcher();
         releaseRouterNetwork();
         stopBonjourScan();clearScan();handler.removeCallbacksAndMessages(null);worker.shutdownNow();scanWorker.shutdownNow();images.shutdownNow();probes.shutdownNow();vendorWorker.shutdownNow();
         for(java.lang.Process p:processes)p.destroyForcibly();super.onDestroy();

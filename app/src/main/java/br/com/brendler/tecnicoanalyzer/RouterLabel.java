@@ -43,7 +43,7 @@ public final class RouterLabel {
         {Kind.SSID, "SSID(\\s*(WI\\s*-?\\s*FI|2[.,]4\\s*G(HZ)?|5\\s*G(HZ)?))?|(NOME\\s+DA\\s+)?REDE(\\s+WI\\s*-?\\s*FI)?|WI\\s*-?\\s*FI\\s*NAME|NETWORK\\s*NAME"},
         {Kind.ADMIN_PASS, "SENHA\\s*(DE\\s+ACESSO|ADMIN|WEB|DO\\s+ROTEADOR)"},
         // "U.UAR.O": o OCR troca letras de "Usuário" (ex.: "Ueuárlo").
-        {Kind.USER, "U[A-Z]UAR[A-Z1]O|USUARIO|LOGIN|USER(\\s*NAME)?|USERNAME"},
+        {Kind.USER, "U[A-Z]UAR[A-Z1][O0]|USUARIO|LOGIN|USER(\\s*NAME)?|USERNAME"},
         {Kind.PASS, "SENHA|PASSWORD|PASSWD"},
         {Kind.IP, "IP(\\s*(WEB\\s*UI|PADRAO(\\s+DO\\s+TERMINAL)?|DE\\s+ACESSO|DO\\s+GATEWAY|LOCAL))?|GATEWAY|ENDERECO\\s+IP|WEB\\s*UI"},
     };
@@ -57,7 +57,7 @@ public final class RouterLabel {
     private static final Pattern CLARO_ANY=Pattern.compile("CLAR[O0D][_\\-][0-9A-F]{6}",Pattern.CASE_INSENSITIVE);
     private static final Pattern CLARO_VALID=Pattern.compile("^CLARO_[0-9A-F]{6}$");
     /** Início de um segundo rótulo dentro da mesma linha do OCR (ex.: "SENHA:abc SENHA WI-FI:xyz"). */
-    private static final Pattern INNER_LABEL=Pattern.compile("\\s+(?=(SENHA|SSID|U[A-Z]UAR[A-Z1]O|USUARIO|LOGIN|REDE|IP)\\b[^:]{0,14}:)",Pattern.CASE_INSENSITIVE);
+    private static final Pattern INNER_LABEL=Pattern.compile("\\s+(?=(SENHA|SSID|U[A-Z]UAR[A-Z1][O0]|USUARIO|LOGIN|REDE|IP)\\b[^:]{0,14}:)",Pattern.CASE_INSENSITIVE);
 
     private static final class Found {
         final Kind kind; final Line line; final String value;
@@ -91,17 +91,26 @@ public final class RouterLabel {
             }
         }
         // Senhas genéricas: ligadas ao rótulo de identidade mais próximo acima, na mesma coluna.
+        // Primeiro as que têm dono; depois as sem dono (ex.: "Usuário" ilegível), para não roubarem o campo de outra.
+        List<Found> orphans=new ArrayList<>();
         for(Found f:found) {
             if(f.kind!=Kind.PASS) continue;
             Found owner=null;
             for(Found o:found) {
                 if(o.kind!=Kind.SSID&&o.kind!=Kind.USER) continue;
                 if(o.line.centerY()>=f.line.centerY()) continue;
-                if(Math.abs(o.line.left-f.line.left)>3*f.line.height()) continue;
+                if(!sameColumn(o.line,f.line)) continue;
                 if(owner==null||o.line.centerY()>owner.line.centerY()) owner=o;
             }
-            Kind resolved=owner==null?null:owner.kind==Kind.SSID?Kind.WIFI_PASS:Kind.ADMIN_PASS;
-            if(resolved==null) resolved=r.adminPassword.isEmpty()&&has(found,Kind.USER)?Kind.ADMIN_PASS:Kind.WIFI_PASS;
+            if(owner==null) orphans.add(f);
+            else assign(r,owner.kind==Kind.SSID?Kind.WIFI_PASS:Kind.ADMIN_PASS,f.value);
+        }
+        for(Found f:orphans) {
+            // Há um SSID abaixo, na mesma coluna? Então esta senha vem antes dele: é a de acesso (ZTE/MitraStar).
+            boolean ssidBelow=false;
+            for(Found o:found) if(o.kind==Kind.SSID&&o.line.centerY()>f.line.centerY()&&sameColumn(o.line,f.line)) ssidBelow=true;
+            Kind resolved=ssidBelow||has(found,Kind.USER)||!r.wifiPassword.isEmpty()?Kind.ADMIN_PASS:Kind.WIFI_PASS;
+            if(resolved==Kind.ADMIN_PASS&&!r.adminPassword.isEmpty()) resolved=Kind.WIFI_PASS;
             assign(r,resolved,f.value);
         }
         for(Found f:found) if(f.kind!=Kind.PASS) assign(r,f.kind,f.value);
@@ -144,6 +153,7 @@ public final class RouterLabel {
         return out;
     }
 
+    private static boolean sameColumn(Line a,Line b) { return Math.abs(a.left-b.left)<=3*b.height(); }
     private static boolean has(List<Found> found,Kind kind) { for(Found f:found) if(f.kind==kind) return true; return false; }
 
     private static void assign(RouterLabel r,Kind kind,String raw) {

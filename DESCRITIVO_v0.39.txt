@@ -1,0 +1,22 @@
+Técnico Analyzer — versão 0.39
+
+ABA CÂMERA — ETIQUETA DO ROTEADOR
+• Depois de "Conectar ao Wi-Fi", o app espera a conexão e, ao confirmar pelo nome que entrou na rede
+  da etiqueta, pergunta se quer acessar as configurações — sem fotografar de novo.
+• Pede a permissão de localização ao conectar (sem ela o Android esconde o nome da rede). Sem o nome
+  confirmado o app não supõe a rede: evita abrir outro roteador com o mesmo IP.
+• A última etiqueta lida fica na aba Câmera (Acessar configurações / Ver dados / Descartar) até fechar o app.
+• Fotos de etiqueta tiradas pelo app ficam na galeria (álbum Técnico Analyzer) e são apagadas
+  automaticamente após 10 dias. Atenção: contêm senhas.
+• Leitura: "USUÁRIO" reconhecido mesmo lido como "USUÁRI0"; senha sem rótulo acima e antes do SSID
+  vai para a senha de acesso (não rouba a senha Wi-Fi).
+• Página do roteador: certificado próprio do roteador aceito sem aviso (só para o IP da etiqueta em
+  rede local); botões da caixa na ordem Conectar ao Wi-Fi → Acessar configurações.
+
+ABA CÂMERA — LAYOUT
+• Etiqueta em destaque (Fotografar etiqueta / Escolher foto da galeria); QR Code Wi-Fi e Extrair texto
+  como opções compactas (Câmera / Galeria); nota única; resultado só aparece quando há conteúdo.
+
+Testes: 45 testes unitários. Fluxo completo testado no POCO X5 Pro (Android 14) com ZTE Z1320.
+
+Versão Android: 0.39 (versionCode 30)
