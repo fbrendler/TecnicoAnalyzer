@@ -7,8 +7,8 @@ android {
         minSdk 30
         targetSdk 35
         // Cada alteração: versionName +0.01 e versionCode +1 (registrar em CHANGELOG na MainActivity).
-        versionCode 33
-        versionName '0.42'
+        versionCode 34
+        versionName '0.43'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -33,6 +33,9 @@ android {
         }
     }
     buildTypes {
+        debug {
+            applicationIdSuffix '.teste'
+        }
         release {
             // Código otimizado e só processadores de celular/tablet reais (x86 é de emulador/Chromebook):
             // o APK cai de ~76 MB para ~35–40 MB.

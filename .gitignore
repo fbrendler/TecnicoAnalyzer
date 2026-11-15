@@ -10,3 +10,5 @@ local.properties
 *.aab
 # Senhas da chave de assinatura (criado à mão em cada computador)
 keystore.properties
+# Backups de editor
+*~

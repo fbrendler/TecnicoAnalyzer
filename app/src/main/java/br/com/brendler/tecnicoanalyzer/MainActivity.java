@@ -108,7 +108,8 @@ public class MainActivity extends Activity {
         if(state==null) {
             purgeOldLabelPhotos();
             deleteRecursive(new File(getCacheDir(),"updates")); // APK de atualização já instalado ou abandonado
-            handler.postDelayed(()->checkForUpdate(false),2500);
+            // App "Teste" (build debug, pacote .teste) não se atualiza pela release: o APK publicado é outro pacote.
+            if(!getPackageName().endsWith(".teste")) handler.postDelayed(()->checkForUpdate(false),2500);
         }
         show(startTab);
         // Só depois de setContentView (em show) a janela tem DecorView; antes disso getInsetsController() lança NPE.
@@ -393,6 +394,10 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.43",
+            "Testes · Latência de Rede: seletor IPv4 | IPv6 (mede só pela versão escolhida, sem cair para a outra) e o IP medido de cada destino; gateway IPv6 (fe80::) medido pela interface.\n"
+            + "Testes · PING -t: ping contínuo ao lado do Ping de 4 pacotes, 1 pacote por segundo até tocar em Parar, com enviados, recebidos, perda e tempos mín/méd/máx; para sozinho ao sair da aba ou do app e o resumo vai para o relatório.\n"
+            + "Versão de teste instala como app separado (\"Técnico Analyzer Teste\"), sem substituir o app oficial."},
         {"0.42",
             "Wi-Fi: rádios de cada equipamento lado a lado (2,4 GHz | 5 GHz), com banda e sinal em destaque, canal e largura e BSSID; fontes maiores.\n"
             + "Fabricante pelo MAC: se a consulta falhar (internet instável ou limite do serviço), o app tenta de novo em vez de mostrar \"não identificado\" até ser fechado.\n"
@@ -1300,6 +1305,8 @@ public class MainActivity extends Activity {
         if(!busy) show(tab);
     }
     private void show(int index) {
+        // PING -t não segura a navegação: trocar de aba encerra o ping contínuo.
+        if(continuousPing!=null&&index!=2) { stopContinuousPing(); continuousPing=null; busy=false; }
         if (busy) { Toast.makeText(this,"Aguarde o teste atual terminar.",Toast.LENGTH_SHORT).show(); return; }
         if(index!=3&&deviceDetail){deviceDetail=false;stopBonjourScan();}
         if(tab==7&&index!=7) leaveRouter();
@@ -1403,7 +1410,16 @@ public class MainActivity extends Activity {
             addLatencyPanel();
             EditText host=input("IP ou domínio","1.1.1.1");
             // Campos lidos e validados na thread de UI; o job em segundo plano recebe só valores prontos.
-            primary(button("Ping • 4 pacotes",()->{String h=validHost(host); runJob(()->ping(h));}));
+            // Ping (4 pacotes) e PING -t (contínuo até Parar) lado a lado.
+            LinearLayout pingRow=new LinearLayout(this);
+            Button pingOnce=primary(button("Ping • 4 pacotes",()->{String h=validHost(host); runJob(()->ping(h));}));
+            continuousPingButton=button(continuousPing!=null?"Parar":"PING -t",()->toggleContinuousPing(host));
+            body.removeView(pingOnce); body.removeView(continuousPingButton);
+            LinearLayout.LayoutParams pl=new LinearLayout.LayoutParams(0,-2,1), pr=new LinearLayout.LayoutParams(0,-2,1);
+            pl.rightMargin=dp(4); pr.leftMargin=dp(4);
+            pingRow.addView(pingOnce,pl); pingRow.addView(continuousPingButton,pr);
+            LinearLayout.LayoutParams prl=new LinearLayout.LayoutParams(-1,-2); prl.topMargin=dp(8); body.addView(pingRow,prl);
+            note("PING -t: contínuo, 1 pacote por segundo, com perda e tempos (mín/méd/máx) até tocar em Parar. Para sozinho ao sair da aba ou do app.");
             button("Traceroute • disponibilidade do sistema",()->{String h=validHost(host); runJob(()->trace(h));});
             EditText ports=input("Portas TCP: vírgulas ou faixas (ex.: 22,80,8000-8010)","22,53,80,443,445,554,8080,8443");
             primary(button("Testar portas TCP",()->{String h=validHost(host); List<Integer> list=NetUtils.parsePorts(ports.getText().toString()); runJob(()->portScan(h,list));}));
@@ -1754,16 +1770,27 @@ public class MainActivity extends Activity {
         LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(12),dp(8),dp(12),dp(8));
         card.setBackground(roundRect(c.surface,dp(14),c.border));
+        // Título e seletor IPv4 | IPv6 na mesma linha: tocar numa versão mede de novo só por ela.
+        LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
         TextView heading=text("Latência de Rede",17); heading.setTypeface(null,android.graphics.Typeface.BOLD);
-        card.addView(heading);
+        top.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        TextView v4=text("IPv4",13), v6=text("IPv6",13);
+        for(TextView chip:new TextView[]{v4,v6}) {
+            chip.setGravity(Gravity.CENTER); chip.setTypeface(null,android.graphics.Typeface.BOLD);
+            chip.setPadding(dp(14),dp(6),dp(14),dp(6));
+            LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(-2,-2); clp.leftMargin=dp(6); top.addView(chip,clp);
+        }
+        card.addView(top);
+        TextView hint=text("1 pacote por destino · toque em IPv4 ou IPv6 para medir de novo",11);
+        hint.setTextColor(c.textMuted); hint.setPadding(0,dp(2),0,dp(6)); card.addView(hint);
         LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
         // Gateway primeiro: é a referência da rede local antes dos destinos na internet.
         String[] names={"Gateway","Google","Facebook","X"};
         String[] icons={"⌂","G","f","X"};
         int[] colors={0xff6b7280,0xff4285f4,0xff1877f2,0xff2b2b2b};
-        String gateway=defaultGatewayAddress();
-        String[] targets={gateway,"google.com","facebook.com","x.com"};
+        String[] targets={null,"google.com","facebook.com","x.com"}; // null = gateway da versão escolhida
         TextView[] readings=new TextView[names.length];
+        TextView[] addresses=new TextView[names.length];
         for(int i=0;i<names.length;i++) {
             LinearLayout tile=new LinearLayout(this); tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1774,6 +1801,9 @@ public class MainActivity extends Activity {
             TextView name=text(names[i],10); name.setGravity(Gravity.CENTER);
             name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             name.setTextColor(c.textSecondary); tile.addView(name);
+            // IP realmente medido (a versão escolhida), para o técnico conferir o destino.
+            TextView address=text("",9); address.setGravity(Gravity.CENTER); address.setTextColor(c.textMuted);
+            address.setTypeface(android.graphics.Typeface.MONOSPACE); address.setMaxLines(2); addresses[i]=address; tile.addView(address);
             TextView value=text("…",12); value.setGravity(Gravity.CENTER);
             value.setTextColor(c.good); readings[i]=value; tile.addView(value);
             row.addView(tile,new LinearLayout.LayoutParams(0,-2,1));
@@ -1782,19 +1812,60 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams cardLp=new LinearLayout.LayoutParams(-1,-2); cardLp.bottomMargin=dp(10);
         body.addView(card,cardLp);
 
-        int request=++latencyRequest;
-        for(int i=0;i<targets.length;i++) {
-            final int item=i;
-            if(targets[i]==null||targets[i].isBlank()) { readings[i].setText("Indisponível"); continue; }
-            probes.execute(()-> {
-                String reading=measureLatency(targets[item]);
-                runOnUiThread(()-> {
-                    if(isDestroyed()||tab!=2||request!=latencyRequest) return;
-                    readings[item].setText(reading);
-                    readings[item].setTextColor(reading.equals("Sem resposta")?c.bad:c.good);
+        Runnable paintChips=()-> {
+            v4.setTextColor(latencyIpv6?c.textSecondary:c.onAccent); v4.setBackground(latencyIpv6?pressable(c.surfaceAlt,c.border,dp(14)):pressable(c.accent,c.accent,dp(14)));
+            v6.setTextColor(latencyIpv6?c.onAccent:c.textSecondary); v6.setBackground(latencyIpv6?pressable(c.accent,c.accent,dp(14)):pressable(c.surfaceAlt,c.border,dp(14)));
+        };
+        Runnable measure=()-> {
+            paintChips.run();
+            boolean ipv6=latencyIpv6;
+            int request=++latencyRequest;
+            for(int i=0;i<targets.length;i++) {
+                final int item=i;
+                readings[i].setText("…"); readings[i].setTextColor(c.good); addresses[i].setText("");
+                probes.execute(()-> {
+                    String[] reading=measureLatency(targets[item],ipv6); // {ip exibido, resultado}
+                    runOnUiThread(()-> {
+                        if(isDestroyed()||tab!=2||request!=latencyRequest) return;
+                        addresses[item].setText(reading[0]);
+                        readings[item].setText(reading[1]);
+                        readings[item].setTextColor(reading[1].endsWith(" ms")?c.good:c.bad);
+                    });
                 });
-            });
-        }
+            }
+        };
+        v4.setOnClickListener(v->{ latencyIpv6=false; measure.run(); });
+        v6.setOnClickListener(v->{ latencyIpv6=true; measure.run(); });
+        measure.run();
+    }
+    /** Versão de IP escolhida no painel de latência (vale enquanto o app estiver aberto). */
+    private boolean latencyIpv6=false;
+    /**
+     * Mede 1 pacote só pela versão de IP escolhida; sem endereço dessa versão, não cai para a outra.
+     * @param host null = gateway padrão da rede ativa.
+     * @return {IP exibido, "12.3 ms" | "Sem resposta" | "Sem IPv4/IPv6"}
+     */
+    private String[] measureLatency(String host,boolean ipv6) {
+        String family=ipv6?"IPv6":"IPv4";
+        try {
+            Network network=cm==null?null:cm.getActiveNetwork();
+            if(network==null) return new String[]{"—","Sem rede"};
+            LinkProperties props=cm.getLinkProperties(network);
+            InetAddress target=null;
+            if(host==null) {
+                if(props!=null) for(RouteInfo route:props.getRoutes()) {
+                    InetAddress gw=route.getGateway();
+                    if(route.isDefaultRoute()&&gw!=null&&!gw.isAnyLocalAddress()&&LatencyTarget.matches(gw,ipv6)) { target=gw; break; }
+                }
+            } else target=LatencyTarget.select(network.getAllByName(host),ipv6);
+            if(target==null) return new String[]{"—","Sem "+family};
+            // Gateway IPv6 costuma ser fe80:: (link-local): precisa da interface (%wlan0) para o ping6.
+            String ip=LatencyTarget.format(target,props==null?null:props.getInterfaceName());
+            String output=command(LatencyTarget.command(ip,ipv6),3);
+            java.util.regex.Matcher matcher=java.util.regex.Pattern.compile("time[=<]([0-9.]+)\\s*ms").matcher(output);
+            return new String[]{target.getHostAddress().replaceAll("%.*",""),matcher.find()?matcher.group(1)+" ms":"Sem resposta"};
+        } catch(UnknownHostException e) { return new String[]{"—","Sem "+family}; }
+        catch(Exception e) { return new String[]{"—","Sem resposta"}; }
     }
     private String defaultGatewayAddress() {
         Network network=cm==null?null:cm.getActiveNetwork();
@@ -1811,12 +1882,48 @@ public class MainActivity extends Activity {
         }
         return ipv6;
     }
-    private String measureLatency(String host) {
-        try {
-            String output=command(Arrays.asList("/system/bin/ping","-n","-c","1","-W","1",host),3);
-            java.util.regex.Matcher matcher=java.util.regex.Pattern.compile("time[=<]([0-9.]+)\\s*ms").matcher(output);
-            return matcher.find()?matcher.group(1)+" ms":"Sem resposta";
-        } catch(Exception ignored) { return "Sem resposta"; }
+    // ---------- PING -t (contínuo) ----------
+
+    /** Ping contínuo em andamento (null = parado). Só existe com a aba Testes aberta e o app em primeiro plano. */
+    private PingSession continuousPing;
+    private Button continuousPingButton;
+    private void toggleContinuousPing(EditText hostField) {
+        if(continuousPing!=null) { stopContinuousPing(); return; }
+        if(busy) { Toast.makeText(this,"Aguarde o teste atual terminar.",Toast.LENGTH_SHORT).show(); return; }
+        String host=validHost(hostField);
+        PingSession session=new PingSession();
+        PingSession.Output lines=new PingSession.Output(60); // só as últimas linhas na tela
+        PingSession.Stats stats=new PingSession.Stats();
+        continuousPing=session; busy=true;
+        if(continuousPingButton!=null) continuousPingButton.setText("Parar");
+        result.setVisibility(View.VISIBLE); result.setText("PING -t para "+host+"…");
+        worker.execute(()-> {
+            String error=null;
+            try {
+                session.run(host,line-> {
+                    stats.accept(line);
+                    String text=stats.summary()+"\n\n"+lines.append(line);
+                    runOnUiThread(()->{ if(continuousPing==session&&!isDestroyed()) result.setText(text); });
+                });
+            } catch(InterruptedException e) { Thread.currentThread().interrupt(); }
+            catch(Exception e) { error=e.getMessage(); }
+            final String problem=error;
+            runOnUiThread(()-> {
+                boolean current=continuousPing==session; // se a troca de aba já encerrou, show() liberou o busy
+                if(continuousPing==session) continuousPing=null;
+                if(current) busy=false;
+                if(continuousPingButton!=null) continuousPingButton.setText("PING -t");
+                if(isDestroyed()) return;
+                // Resultado final vai para o relatório: resumo + últimas respostas. Em outra aba, só no relatório.
+                boolean onTests=tab==2;
+                display("PING -t para "+host+" • encerrado\n"+stats.summary()
+                    +(problem!=null?"\nErro: "+problem:"")+"\n\n"+lines.append(""));
+                if(!onTests) result.setVisibility(View.GONE);
+            });
+        });
+    }
+    private void stopContinuousPing() {
+        if(continuousPing!=null) continuousPing.stop();
     }
     private void display(String s) {
         if(isDestroyed()) return;
@@ -2667,6 +2774,11 @@ public class MainActivity extends Activity {
         }
         super.onBackPressed();
     }
+    @Override protected void onPause() {
+        super.onPause();
+        // App em segundo plano: o PING -t não continua escondido.
+        stopContinuousPing();
+    }
     @Override protected void onResume() {
         super.onResume();
         // Voltando do painel de Wi-Fi: se já entrou na rede da etiqueta, oferece a configuração na hora.
@@ -2675,6 +2787,7 @@ public class MainActivity extends Activity {
         if(pendingUpdateApk!=null&&getPackageManager().canRequestPackageInstalls()&&pendingUpdateApk.exists()) installUpdate(pendingUpdateApk);
     }
     @Override protected void onDestroy() {
+        stopContinuousPing();
         stopConnectWatcher();
         releaseRouterNetwork();
         stopBonjourScan();clearScan();handler.removeCallbacksAndMessages(null);worker.shutdownNow();scanWorker.shutdownNow();images.shutdownNow();probes.shutdownNow();vendorWorker.shutdownNow();

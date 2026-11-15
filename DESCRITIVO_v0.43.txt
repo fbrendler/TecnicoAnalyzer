@@ -1,0 +1,31 @@
+Técnico Analyzer — versão 0.43
+
+TESTES · LATÊNCIA DE REDE
+• Seletor IPv4 | IPv6 ao lado do título: tocar numa versão mede de novo só por ela.
+• Sem endereço da versão escolhida, o destino mostra "Sem IPv4" / "Sem IPv6" em vez de medir
+  pela outra versão escondido.
+• O IP realmente medido aparece abaixo de cada destino (Gateway, Google, Facebook, X).
+• Gateway IPv6 (fe80::, link-local) é medido pela interface da rede ativa (ex.: %wlan0).
+
+TESTES · PING -t
+• Novo botão ao lado do "Ping · 4 pacotes": ping contínuo, 1 pacote por segundo, como o
+  PING -t do Windows, até tocar em Parar.
+• No topo: enviados, recebidos, perda (conta também os pacotes sem resposta) e tempos
+  mín/méd/máx; abaixo, as últimas respostas.
+• Para sozinho ao trocar de aba ou colocar o app em segundo plano; o resumo vai para o relatório.
+
+VERSÃO DE TESTE
+• A versão de teste (debug) instala como app separado, "Técnico Analyzer Teste", sem substituir
+  o app oficial, e não pede atualização da release.
+• Build com Android Gradle Plugin 9.5.1.
+
+Base: teste iniciado em outra ferramenta (LatencyTarget e PingSession), revisado e ligado à tela.
+
+Testado no POCO Pad (Android 16).
+
+Versão Android: 0.43 (versionCode 34)
+
+MLKIT (BUILD RELEASE)
+• Regras do R8 para manter os "registrars" do ML Kit: com o Android Gradle Plugin 9.5.1 o
+  otimizador removia o construtor e a leitura de etiqueta, QR Code e texto deixaria de funcionar.
+  Encontrado e corrigido antes da publicação.
