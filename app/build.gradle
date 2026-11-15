@@ -14,6 +14,35 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    // O lint do AGP 8.7 quebra com o JDK 25 do Android Studio ("25.0.4"); não bloqueia o build release.
+    lint { checkReleaseBuilds false }
+    // Assinatura do APK publicado: dados em keystore.properties (fora do Git, ver .gitignore).
+    // Sem esse arquivo o build release sai sem assinatura e não instala.
+    def keystoreFile = rootProject.file('keystore.properties')
+    def keystore = new Properties()
+    // UTF-8: o caminho da chave pode ter acento (ex.: OneDrive\FÁBIO); load(InputStream) leria em ISO-8859-1.
+    if (keystoreFile.exists()) keystoreFile.withReader('UTF-8') { keystore.load(it) }
+    signingConfigs {
+        release {
+            if (keystoreFile.exists()) {
+                storeFile rootProject.file(keystore['storeFile'])
+                storePassword keystore['storePassword']
+                keyAlias keystore['keyAlias']
+                keyPassword keystore['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            // Código otimizado e só processadores de celular/tablet reais (x86 é de emulador/Chromebook):
+            // o APK cai de ~76 MB para ~35–40 MB.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+            if (keystoreFile.exists()) signingConfig signingConfigs.release
+        }
+    }
 }
 // kotlin-stdlib 1.8+ já contém as classes de -jdk7/-jdk8; as versões 1.6.21 transitivas geram classes duplicadas.
 configurations.configureEach {
