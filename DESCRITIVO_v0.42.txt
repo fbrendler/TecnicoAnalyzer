@@ -1,0 +1,21 @@
+Técnico Analyzer — versão 0.42
+
+WI-FI · REDES PRÓXIMAS
+• Rádios de cada equipamento lado a lado (ex.: 2,4 GHz | 5 GHz): banda e sinal em destaque,
+  canal e largura, e o BSSID em fonte de largura fixa. Um cartão com 2 rádios ocupa cerca de
+  metade da altura anterior.
+• Fontes maiores no nome do equipamento e nos dados dos rádios.
+
+FABRICANTE PELO MAC
+• Se a consulta falhar (internet instável ou limite do serviço macvendors.com), o app tenta de
+  novo e volta a consultar após 30 segundos, em vez de mostrar "Fabricante não identificado" até
+  ser fechado.
+
+NAVEGAÇÃO
+• Aba "Calculadora HFC" com o nome completo (no celular, em duas linhas).
+
+Primeira versão entregue pela atualização automática da 0.41.
+
+Testado no POCO Pad (Android 16), POCO X5 Pro (Android 14) e Motorola moto g62 5G (Android 13).
+
+Versão Android: 0.42 (versionCode 33)

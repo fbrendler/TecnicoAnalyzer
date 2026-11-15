@@ -1,5 +1,15 @@
 # Técnico Analyzer — Android nativo
 
+## Telas (v0.42)
+
+| Início | Wi-Fi · espectro | Wi-Fi · redes |
+|:-:|:-:|:-:|
+| <img src="docs/prints/inicio.png" width="240"> | <img src="docs/prints/wifi-espectro.png" width="240"> | <img src="docs/prints/wifi-redes.png" width="240"> |
+| **Testes** | **Câmera** | **Calculadora HFC** |
+| <img src="docs/prints/testes.png" width="240"> | <img src="docs/prints/camera.png" width="240"> | <img src="docs/prints/calculadora-hfc.png" width="240"> |
+
+Capturas do POCO X5 Pro (Android 14); os endereços MAC (BSSID) foram cobertos.
+
 Primeira base experimental para ferramentas de campo do Fábio Brendler.
 Código Java, Android 11+ (API 30), interface em português e processamento local de fotos com ML Kit.
 

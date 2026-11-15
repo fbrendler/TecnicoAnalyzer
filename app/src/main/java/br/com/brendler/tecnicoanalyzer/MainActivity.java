@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     private final ExecutorService vendorWorker = Executors.newSingleThreadExecutor();
     private final Map<String,String> vendorCache = new ConcurrentHashMap<>();
     private final Set<String> vendorPending = ConcurrentHashMap.newKeySet();
+    private final Map<String,Long> vendorFailedAt = new ConcurrentHashMap<>();
     private long lastVendorRequestAt = 0;
     private final Set<java.lang.Process> processes = ConcurrentHashMap.newKeySet();
     private final StringBuilder report = new StringBuilder();
@@ -184,7 +185,7 @@ public class MainActivity extends Activity {
         View line=new View(this); line.setBackgroundColor(c.divider);
         page.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
         LinearLayout nav=new LinearLayout(this); nav.setGravity(Gravity.CENTER_VERTICAL); nav.setPadding(0,dp(8),0,0);
-        String[] tabs={"Início","Wi-Fi","Testes","Varredura","Câmera","HFC"};
+        String[] tabs={"Início","Wi-Fi","Testes","Varredura","Câmera","Calculadora HFC"};
         int[] targets={0,1,2,3,4,6}; // 5 = Sobre, aberta pelo logo
         for(int i=0;i<tabs.length;i++) {
             final int target=targets[i]; boolean selected=target==index||(index==7&&target==4); // roteador abre a partir da Câmera
@@ -193,6 +194,12 @@ public class MainActivity extends Activity {
             item.setTypeface(null,selected?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
             item.setTextColor(selected?c.onAccent:c.textSecondary);
             item.setPadding(dp(2),dp(11),dp(2),dp(11));
+            // Celular: "Calculadora HFC" quebra em 2 linhas (sem cortar), com menos espaço vertical para a barra não crescer.
+            if(target==6&&getResources().getConfiguration().screenWidthDp<600) {
+                item.setSingleLine(false); item.setMaxLines(2); item.setText("Calculadora\nHFC"); item.setPadding(dp(2),dp(3),dp(2),dp(3));
+                // Fonte se ajusta (até 9 sp) para "Calculadora" caber inteira na largura da aba, sem partir a palavra.
+                item.setAutoSizeTextTypeUniformWithConfiguration(9,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            }
             item.setBackground(selected?pressable(c.accent,c.accent,dp(12)):pressable(Color.TRANSPARENT,Color.TRANSPARENT,dp(12)));
             item.setOnClickListener(v->show(target));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1f); lp.setMargins(dp(2),0,dp(2),0);
@@ -386,6 +393,10 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.42",
+            "Wi-Fi: rádios de cada equipamento lado a lado (2,4 GHz | 5 GHz), com banda e sinal em destaque, canal e largura e BSSID; fontes maiores.\n"
+            + "Fabricante pelo MAC: se a consulta falhar (internet instável ou limite do serviço), o app tenta de novo em vez de mostrar \"não identificado\" até ser fechado.\n"
+            + "Aba \"Calculadora HFC\" com o nome completo."},
         {"0.41",
             "Suporte a padrões Wi-Fi: a linha do Wi-Fi 7 volta a mostrar as faixas do padrão (2,4/5/6 GHz).\n"
             + "Início mais compacto: nome comercial do aparelho com link para a ficha técnica e dados em duas colunas; rede ativa no título; IPv4 e IPv6 agrupados em duas colunas; nome da rede sem aspas.\n"
@@ -971,18 +982,26 @@ public class MainActivity extends Activity {
         if(oui==null) return "Não identificado";
         String cached=vendorCache.get(oui);
         if(cached!=null) return cached;
+        // Falha de rede ou limite do serviço (HTTP 429) não fica guardada: tenta de novo após 30 s.
+        Long failedAt=vendorFailedAt.get(oui);
+        if(failedAt!=null&&SystemClock.elapsedRealtime()-failedAt<30_000) return "Consulta indisponível";
         if(vendorPending.add(oui)) vendorWorker.execute(()-> {
             String vendor="Consulta indisponível";
-            try {
-                long delay=1000-(SystemClock.elapsedRealtime()-lastVendorRequestAt);
-                if(delay>0) Thread.sleep(delay);
-                lastVendorRequestAt=SystemClock.elapsedRealtime();
-                String response=fetch("https://api.macvendors.com/"+oui.replace(":","%3A")).trim();
-                if(!response.isEmpty()) vendor=response;
-            } catch(Exception error) {
-                if(error.getMessage()!=null&&error.getMessage().contains("HTTP 404")) vendor="Não registrado";
+            for(int attempt=0;attempt<2&&vendor.equals("Consulta indisponível");attempt++) {
+                try {
+                    // 1 consulta por segundo (limite do macvendors.com); na nova tentativa, espera mais.
+                    long delay=(attempt==0?1000:2500)-(SystemClock.elapsedRealtime()-lastVendorRequestAt);
+                    if(delay>0) Thread.sleep(delay);
+                    lastVendorRequestAt=SystemClock.elapsedRealtime();
+                    String response=fetch("https://api.macvendors.com/"+oui.replace(":","%3A")).trim();
+                    if(!response.isEmpty()) vendor=response;
+                } catch(InterruptedException stop) { Thread.currentThread().interrupt(); break; }
+                catch(Exception error) {
+                    if(error.getMessage()!=null&&error.getMessage().contains("HTTP 404")) vendor="Não registrado";
+                }
             }
-            vendorCache.put(oui,vendor);
+            if(vendor.equals("Consulta indisponível")) vendorFailedAt.put(oui,SystemClock.elapsedRealtime());
+            else { vendorCache.put(oui,vendor); vendorFailedAt.remove(oui); }
             vendorPending.remove(oui);
             final String result=vendor;
             runOnUiThread(()->{
@@ -1173,24 +1192,35 @@ public class MainActivity extends Activity {
             card.addView(heading);
             for(List<ScanResult> device:devices) {
                 boolean deviceActive=connected!=null&&connected.getBSSID()!=null&&device.stream().anyMatch(ap->connected.getBSSID().equalsIgnoreCase(ap.BSSID));
-                TextView model=deviceLabelView(device,"⌂  ",deviceActive?"  •  CONECTADO":"",13);
+                TextView model=deviceLabelView(device,"⌂  ",deviceActive?"  •  CONECTADO":"",14);
                 model.setTextColor(deviceActive?c.good:c.text); model.setPadding(0,dp(6),0,dp(1));
                 card.addView(model);
+            // Rádios do equipamento 2 por linha (ex.: 2,4 GHz | 5 GHz), cada um em 3 linhas curtas.
+            LinearLayout pair=null;
             for(int i=0;i<device.size();i++) {
                 ScanResult ap=device.get(i);
-                LinearLayout radio=new LinearLayout(this); radio.setGravity(Gravity.CENTER_VERTICAL); radio.setPadding(dp(18),dp(3),0,dp(3));
-                LinearLayout radioInfo=new LinearLayout(this); radioInfo.setOrientation(LinearLayout.VERTICAL);
-                TextView details=text(bandName(bandOf(ap.frequency))+" • Canal "+channel(ap.frequency)+" ("+width(ap.channelWidth)+" MHz)",13);
-                details.setTextColor(c.textSecondary); radioInfo.addView(details);
-                TextView bssid=text("BSSID: "+(ap.BSSID==null?"não informado":ap.BSSID),11);
-                bssid.setTextColor(c.textMuted); radioInfo.addView(bssid);
-                TextView signal=text(ap.level+" dBm",14); signal.setGravity(Gravity.END|Gravity.CENTER_VERTICAL); signal.setTextColor(signalColor(ap.level));
-                radio.addView(radioInfo,new LinearLayout.LayoutParams(0,-2,1)); radio.addView(signal);
-                card.addView(radio);
-                if(i<device.size()-1) {
-                    View divider=new View(this); divider.setBackgroundColor(c.divider);
-                    LinearLayout.LayoutParams dividerLp=new LinearLayout.LayoutParams(-1,dp(1)); dividerLp.leftMargin=dp(18); card.addView(divider,dividerLp);
+                if(i%2==0) {
+                    if(i>0) { View line=new View(this); line.setBackgroundColor(c.divider); card.addView(line,new LinearLayout.LayoutParams(-1,dp(1))); }
+                    pair=new LinearLayout(this); card.addView(pair,new LinearLayout.LayoutParams(-1,-2));
+                } else {
+                    View split=new View(this); split.setBackgroundColor(c.divider);
+                    LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(dp(1),-1); slp.topMargin=dp(6); slp.bottomMargin=dp(6); pair.addView(split,slp);
                 }
+                LinearLayout cell=new LinearLayout(this); cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setPadding(i%2==0?0:dp(10),dp(5),dp(6),dp(5));
+                LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+                TextView band=text(bandName(bandOf(ap.frequency)),15); band.setTypeface(null,android.graphics.Typeface.BOLD); band.setPadding(0,0,0,0);
+                TextView signal=text(ap.level+" dBm",15); signal.setTypeface(null,android.graphics.Typeface.BOLD);
+                signal.setTextColor(signalColor(ap.level)); signal.setGravity(Gravity.END); signal.setPadding(0,0,0,0);
+                top.addView(band,new LinearLayout.LayoutParams(0,-2,1)); top.addView(signal);
+                TextView channelText=text("Canal "+channel(ap.frequency)+" · "+width(ap.channelWidth)+" MHz",14);
+                channelText.setTextColor(c.textSecondary); channelText.setPadding(0,0,0,0);
+                TextView bssid=text(ap.BSSID==null?"BSSID não informado":ap.BSSID,12);
+                bssid.setTextColor(c.textSecondary); bssid.setPadding(0,0,0,0); bssid.setMaxLines(1);
+                bssid.setTypeface(android.graphics.Typeface.MONOSPACE);
+                cell.addView(top); cell.addView(channelText); cell.addView(bssid);
+                pair.addView(cell,new LinearLayout.LayoutParams(0,-2,1));
+                if(i==device.size()-1&&i%2==0&&device.size()>1) pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1)); // ímpar: mantém as colunas
             }
             }
             if(active) outer.setOnClickListener(v->{wifiDetail=true;show(1);});
