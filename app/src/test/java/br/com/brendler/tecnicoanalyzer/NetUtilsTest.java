@@ -92,4 +92,14 @@ public class NetUtilsTest {
         assertThrows(IllegalArgumentException.class, () -> NetUtils.parsePorts("-5"));
         assertThrows(IllegalArgumentException.class, () -> NetUtils.parsePorts("10-5"));
     }
+
+    @Test public void segurancaResumida() {
+        assertEquals("WPA2 (AES)", NetUtils.securityLabel("[WPA2-PSK-CCMP-128][RSN-PSK-CCMP-128][ESS][WPS]"));
+        assertEquals("WPA2/WPA3 (AES)", NetUtils.securityLabel("[RSN-PSK+SAE-CCMP][ESS][MFPC]"));
+        assertEquals("WPA3 (AES)", NetUtils.securityLabel("[RSN-SAE-CCMP][ESS][MFPR]"));
+        assertEquals("WPA2-Enterprise (AES)", NetUtils.securityLabel("[RSN-EAP/SHA1-CCMP][ESS]"));
+        assertEquals("WPA (TKIP)", NetUtils.securityLabel("[WPA-PSK-TKIP][ESS]"));
+        assertEquals("WEP", NetUtils.securityLabel("[WEP][ESS]"));
+        assertEquals("Aberta", NetUtils.securityLabel("[ESS]"));
+    }
 }

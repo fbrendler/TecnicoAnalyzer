@@ -1,0 +1,34 @@
+Técnico Analyzer — versão 0.41
+
+ATUALIZAÇÃO AUTOMÁTICA
+• Ao abrir, o app consulta a última versão publicada no GitHub (sem enviar dados do aparelho).
+  Se houver versão nova, pergunta "Atualizar" ou "Depois" ("Depois" silencia o aviso por 24 horas).
+• Em "Atualizar", baixa o APK, confere se é o mesmo app, com versão maior e a mesma assinatura, e
+  abre a instalação do Android. Na primeira vez o Android pede "Permitir desta fonte"; o Google
+  Play Protect pode pedir uma verificação (gratuita) por o app não vir da Play Store.
+• Sobre › "Verificar atualização" faz a consulta na hora.
+• Nova permissão: instalar apps (usada só ao tocar em Atualizar).
+• Só funciona a partir desta versão: quem está na 0.40 atualiza manualmente uma última vez.
+
+INÍCIO MAIS COMPACTO
+• Nome comercial do aparelho em destaque, com "Conferir na ficha técnica ›" logo abaixo.
+• Marca, modelo, Android, RAM, processador e núcleos em duas colunas.
+• Rede ativa no título da seção (ex.: CONEXÃO ATIVA · Wi-Fi · CLARO_XXXX), sem aspas.
+• IPv4 e IPv6 agrupados por versão, em duas colunas; endereços IPv6 longos usam a linha inteira.
+• Botões "Ajustes de Wi-Fi" e "Sobre o app" lado a lado.
+• Abrir/fechar "Suporte a padrões Wi-Fi" não muda mais de aba.
+
+WI-FI
+• Cada rede tem uma cor fixa, igual no espectro e na faixa lateral do cartão.
+• Dentro de uma rede, os equipamentos (ex.: modem e mesh) aparecem separados, cada um com seus
+  rádios. Fabricante e modelo vêm do anúncio WPS do roteador (ex.: Sagemcom · FAST3896) ou, sem ele,
+  o fabricante pelo MAC. Equipamentos que não anunciam o modelo (ex.: ZTE da Claro) aparecem como
+  "modelo não anunciado".
+• Detalhes da rede conectada em 4 linhas: rádio (banda · canal · frequência), enlace (segurança
+  resumida como "WPA2 (AES)" · largura · sinal colorido), padrão · BSSID e PHY ↓ verde / ↑ amarela.
+• Suporte a padrões Wi-Fi: a linha do Wi-Fi 7 mostra as faixas do padrão (2,4/5/6 GHz).
+
+Testado no POCO Pad (Android 16), POCO X5 Pro (Android 14) e Motorola moto g62 5G (Android 13).
+Atualização automática testada no moto g62: versão de teste 0.39 → 0.40 publicada.
+
+Versão Android: 0.41 (versionCode 32)

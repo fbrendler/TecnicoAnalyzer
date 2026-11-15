@@ -104,7 +104,11 @@ public class MainActivity extends Activity {
         }
         // Mesmo comportamento edge-to-edge em Android 11–14 e 15+; os insets são aplicados em show().
         getWindow().setDecorFitsSystemWindows(false);
-        if(state==null) purgeOldLabelPhotos();
+        if(state==null) {
+            purgeOldLabelPhotos();
+            deleteRecursive(new File(getCacheDir(),"updates")); // APK de atualização já instalado ou abandonado
+            handler.postDelayed(()->checkForUpdate(false),2500);
+        }
         show(startTab);
         // Só depois de setContentView (em show) a janela tem DecorView; antes disso getInsetsController() lança NPE.
         applySystemBars();
@@ -220,10 +224,174 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- Atualização (release pública no GitHub) ----------
+
+    private static final long UPDATE_SNOOZE_MS=24L*60*60*1000;
+    private boolean updateCheckRunning=false;
+    /** APK baixado esperando o técnico liberar "instalar apps desta fonte" nas configurações. */
+    private File pendingUpdateApk;
+
+    private String installedVersion() {
+        try { return getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
+        catch(PackageManager.NameNotFoundException e) { return ""; }
+    }
+    private static void deleteRecursive(File f) {
+        File[] children=f.listFiles();
+        if(children!=null) for(File child:children) deleteRecursive(child);
+        f.delete();
+    }
+
+    /** @param manual true = botão em Sobre: avisa também quando já está atualizado ou sem internet. */
+    private void checkForUpdate(boolean manual) {
+        if(updateCheckRunning||isDestroyed()) return;
+        updateCheckRunning=true;
+        if(manual) Toast.makeText(this,"Verificando atualização…",Toast.LENGTH_SHORT).show();
+        new Thread(()-> {
+            String tag="", notes="", apkUrl=""; long apkSize=0; boolean failed=false;
+            try {
+                JSONObject release=new JSONObject(fetch(AppUpdate.LATEST_RELEASE_API));
+                tag=release.optString("tag_name"); notes=release.optString("body");
+                org.json.JSONArray assets=release.optJSONArray("assets");
+                for(int i=0;assets!=null&&i<assets.length();i++) {
+                    JSONObject asset=assets.getJSONObject(i);
+                    if(AppUpdate.APK_ASSET.equals(asset.optString("name"))) { apkUrl=asset.optString("browser_download_url"); apkSize=asset.optLong("size"); }
+                }
+            } catch(Exception e) { failed=true; }
+            final String t=tag, n=notes, url=apkUrl; final long size=apkSize; final boolean error=failed;
+            runOnUiThread(()-> {
+                updateCheckRunning=false;
+                if(isDestroyed()) return;
+                String local=installedVersion(), remote=AppUpdate.versionFromTag(t);
+                if(error||remote.isEmpty()) {
+                    if(manual) Toast.makeText(this,"Não foi possível verificar. Confira a conexão com a internet.",Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if(!AppUpdate.isNewer(remote,local)) {
+                    if(manual) Toast.makeText(this,"Você já está na versão mais recente ("+local+").",Toast.LENGTH_LONG).show();
+                    return;
+                }
+                boolean snoozed=t.equals(prefs.getString("updateLaterTag",""))
+                    &&System.currentTimeMillis()-prefs.getLong("updateLaterAt",0)<UPDATE_SNOOZE_MS;
+                if(!manual&&snoozed) return;
+                showUpdateDialog(t,remote,local,n,url,size);
+            });
+        }).start();
+    }
+    private void showUpdateDialog(String tag,String remote,String local,String notes,String apkUrl,long apkSize) {
+        String text="Versão "+remote+" disponível (instalada: "+local+").";
+        String plain=AppUpdate.plainNotes(notes,700);
+        if(!plain.isEmpty()) text+="\n\n"+plain;
+        if(apkSize>0) text+=String.format(Locale.ROOT,"\n\nDownload: %.0f MB",apkSize/1048576.0);
+        Runnable later=()->prefs.edit().putString("updateLaterTag",tag).putLong("updateLaterAt",System.currentTimeMillis()).apply();
+        new AlertDialog.Builder(this).setTitle("Atualização disponível").setMessage(text)
+            .setPositiveButton("Atualizar",(d,w)-> {
+                if(apkUrl.isEmpty()) openExternal(AppUpdate.DOWNLOAD_PAGE,null); else downloadUpdate(apkUrl,apkSize,remote);
+            })
+            .setNegativeButton("Depois",(d,w)->later.run())
+            .setOnCancelListener(d->later.run())
+            .show();
+    }
+    private void downloadUpdate(String url,long expectedSize,String version) {
+        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(24),dp(12),dp(24),0);
+        TextView status=text("Baixando versão "+version+"…",14);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100); bar.setIndeterminate(expectedSize<=0);
+        box.addView(status); box.addView(bar,new LinearLayout.LayoutParams(-1,-2));
+        final boolean[] cancelled={false};
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Atualizando").setView(box).setCancelable(false)
+            .setNegativeButton("Cancelar",(d,w)->cancelled[0]=true).show();
+        new Thread(()-> {
+            File dir=new File(getCacheDir(),"updates"); dir.mkdirs();
+            File part=new File(dir,"download.part"), apk=new File(dir,AppUpdate.APK_ASSET);
+            String error=null;
+            try {
+                HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
+                c.setConnectTimeout(10000); c.setReadTimeout(20000); c.setInstanceFollowRedirects(true); // GitHub redireciona para o servidor de arquivos
+                try {
+                    if(c.getResponseCode()!=200) throw new IOException("HTTP "+c.getResponseCode());
+                    long total=expectedSize>0?expectedSize:c.getContentLengthLong();
+                    try(InputStream in=c.getInputStream(); OutputStream out=new FileOutputStream(part)) {
+                        byte[] buf=new byte[65536]; long done=0; int len, lastPct=-1;
+                        while((len=in.read(buf))!=-1) {
+                            if(cancelled[0]) throw new InterruptedIOException();
+                            out.write(buf,0,len); done+=len;
+                            int pct=total>0?(int)(done*100/total):-1;
+                            if(pct!=lastPct) {
+                                lastPct=pct; final long d=done;
+                                runOnUiThread(()-> { bar.setProgress(pct); status.setText(String.format(Locale.ROOT,"Baixando versão %s… %.1f de %.1f MB",version,d/1048576.0,total/1048576.0)); });
+                            }
+                        }
+                        if(expectedSize>0&&done!=expectedSize) throw new IOException("download incompleto");
+                    }
+                } finally { c.disconnect(); }
+                apk.delete();
+                if(!part.renameTo(apk)) throw new IOException("não foi possível salvar o arquivo");
+                error=updateApkProblem(apk);
+            } catch(InterruptedIOException e) { error=""; }
+            catch(Exception e) { error="Falha no download ("+e.getMessage()+"). Confira a internet e tente de novo."; }
+            part.delete();
+            if(error!=null) apk.delete();
+            final String problem=error;
+            runOnUiThread(()-> {
+                dialog.dismiss();
+                if(isDestroyed()||"".equals(problem)) return;
+                if(problem==null) { installUpdate(apk); return; }
+                new AlertDialog.Builder(this).setTitle("Não foi possível atualizar").setMessage(problem)
+                    .setPositiveButton("Página de download",(d,w)->openExternal(AppUpdate.DOWNLOAD_PAGE,null))
+                    .setNegativeButton("Fechar",null).show();
+            });
+        }).start();
+    }
+    /** Confere o APK antes de chamar o instalador: mesmo app, versão maior e mesma assinatura. null = pode instalar. */
+    private String updateApkProblem(File apk) {
+        PackageManager pm=getPackageManager();
+        android.content.pm.PackageInfo next=pm.getPackageArchiveInfo(apk.getPath(),PackageManager.GET_SIGNING_CERTIFICATES);
+        if(next==null) return "O arquivo baixado não é um APK válido.";
+        if(!getPackageName().equals(next.packageName)) return "O arquivo baixado é de outro app.";
+        try {
+            android.content.pm.PackageInfo current=pm.getPackageInfo(getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
+            if(next.getLongVersionCode()<=current.getLongVersionCode()) return "O arquivo baixado não é mais novo que a versão instalada.";
+            if(current.signingInfo!=null&&next.signingInfo!=null&&!signers(current).equals(signers(next)))
+                return "A versão instalada é de teste (assinatura diferente da publicada), então o Android não deixa atualizar por cima. "
+                    +"Desinstale o app e instale pela página de download.";
+        } catch(PackageManager.NameNotFoundException ignored) { }
+        return null;
+    }
+    private static Set<String> signers(android.content.pm.PackageInfo info) {
+        Set<String> out=new HashSet<>();
+        for(android.content.pm.Signature s:info.signingInfo.getApkContentsSigners()) out.add(s.toCharsString());
+        return out;
+    }
+    private void installUpdate(File apk) {
+        if(!getPackageManager().canRequestPackageInstalls()) {
+            pendingUpdateApk=apk;
+            new AlertDialog.Builder(this).setTitle("Permitir instalação")
+                .setMessage("Só na primeira vez: o Android pede autorização para o Técnico Analyzer instalar a atualização.\n\nAtive \"Permitir desta fonte\" e volte para o app.")
+                .setPositiveButton("Abrir configuração",(d,w)-> {
+                    try { startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName()))); }
+                    catch(ActivityNotFoundException e) { pendingUpdateApk=null; openExternal(AppUpdate.DOWNLOAD_PAGE,null); }
+                })
+                .setNegativeButton("Cancelar",(d,w)->pendingUpdateApk=null).show();
+            return;
+        }
+        pendingUpdateApk=null;
+        Uri uri=FileProvider.getUriForFile(this,getPackageName()+".files",apk);
+        Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivity(install); }
+        catch(ActivityNotFoundException e) { openExternal(AppUpdate.DOWNLOAD_PAGE,null); }
+    }
+
     // ---------- Sobre ----------
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.41",
+            "Suporte a padrões Wi-Fi: a linha do Wi-Fi 7 volta a mostrar as faixas do padrão (2,4/5/6 GHz).\n"
+            + "Início mais compacto: nome comercial do aparelho com link para a ficha técnica e dados em duas colunas; rede ativa no título; IPv4 e IPv6 agrupados em duas colunas; nome da rede sem aspas.\n"
+            + "Wi-Fi: cada rede tem uma cor fixa, igual no espectro e na faixa do cartão; dentro da rede, os equipamentos (ex.: modem e mesh) aparecem separados, com fabricante e modelo anunciados pelo roteador (WPS) ou o fabricante pelo MAC.\n"
+            + "Detalhes da rede conectada em 4 linhas: rádio (banda, canal, frequência), enlace (segurança resumida como WPA2 (AES), largura, sinal), padrão com BSSID e PHY ↓/↑.\n"
+            + "Atualização: ao abrir, o app avisa quando há versão nova publicada e, em Atualizar, baixa e abre a instalação (também em Sobre › Verificar atualização)."},
         {"0.40",
             "Girar o aparelho (ou usar tela dividida) não recria mais a tela: a página do roteador, a calculadora HFC preenchida e a última etiqueta lida continuam abertas.\n"
             + "Suporte a padrões Wi-Fi: o padrão da conexão atual aparece como \"em uso agora\" (comprovado; conectado em 6 GHz confirma o 6E) e há um link para conferir a ficha técnica do aparelho."},
@@ -302,12 +470,14 @@ public class MainActivity extends Activity {
             +"IP público consultado em api4.ipify.org e api6.ipify.org ao abrir a aba Início.\n"
             +"Fabricante pela OUI: apenas os 3 primeiros bytes do MAC ou BSSID são enviados ao macvendors.com.\n"
             +"O teste de velocidade abre o app ou o site da Ookla, que têm política própria.\n"
+            +"Atualização: ao abrir, o app consulta no GitHub qual é a última versão publicada; nenhum dado do aparelho é enviado.\n"
             +"Fotos são lidas no aparelho (ML Kit) e as tiradas pelo app são apagadas após a leitura.\n"
             +"Os resultados dos testes ficam só no aparelho e são descartados ao abrir o app de novo.");
         section("Permissões");
         bulletCard("Localização e Dispositivos Wi-Fi próximos: exigidas pelo Android para mostrar SSID, BSSID e buscar redes.\n"
             +"Internet e estado da rede: testes, varredura e consultas descritas acima.\n"
-            +"Câmera: não é pedida; a foto é tirada pelo app de câmera do próprio aparelho.");
+            +"Câmera: não é pedida; a foto é tirada pelo app de câmera do próprio aparelho.\n"
+            +"Instalar apps: usada só para instalar uma atualização quando você toca em Atualizar.");
         if(CHANGELOG.length>1) {
             section("Versões anteriores");
             for(int i=1;i<CHANGELOG.length;i++) {
@@ -320,6 +490,7 @@ public class MainActivity extends Activity {
         infoRow("Desenvolvimento","Brendler");
         infoRow("Pacote",getPackageName());
         infoRow("Android do aparelho",Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")");
+        button("Verificar atualização",()->checkForUpdate(true));
         button("‹  Voltar ao início",()->show(0));
     }
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -356,8 +527,10 @@ public class MainActivity extends Activity {
     private void note(String s) { TextView t=text(s,13); t.setTextColor(c.textSecondary); t.setLineSpacing(dp(2),1f); body.addView(t); }
     private void section(String title) {
         TextView heading=text(title,12); heading.setTypeface(null,android.graphics.Typeface.BOLD);
-        heading.setAllCaps(true); heading.setLetterSpacing(0.08f); heading.setTextColor(c.textMuted);
-        heading.setPadding(dp(4),dp(18),dp(4),dp(6));
+        // "IPv4"/"IPv6" mantêm a grafia (em maiúsculas viraria "IPV4").
+        // Título com " · " traz o nome da rede: mantém maiúsculas/minúsculas do SSID.
+        heading.setAllCaps(!title.matches("IPv[46]")&&!title.contains(" · ")); heading.setLetterSpacing(0.08f); heading.setTextColor(c.textMuted);
+        heading.setPadding(dp(4),dp(12),dp(4),dp(4));
         body.addView(heading,new LinearLayout.LayoutParams(-1,-2));
     }
     /** Linhas consecutivas ficam no mesmo cartão; qualquer outro elemento entre elas inicia um cartão novo. */
@@ -378,6 +551,37 @@ public class MainActivity extends Activity {
         data.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)); data.setTextIsSelectable(true);
         row.addView(data,new LinearLayout.LayoutParams(-2,-2)); infoGroup.addView(row,new LinearLayout.LayoutParams(-1,-2));
         return data;
+    }
+    /**
+     * Cartão compacto: duas informações por linha (rótulo pequeno em cima, valor embaixo).
+     * Item {rótulo, valor} ou {rótulo, valor, "full"}; valores longos (ex.: IPv6) ocupam a linha inteira.
+     * @return os TextViews dos valores, na ordem dos itens (para atualizar depois, ex.: IP externo).
+     */
+    private List<TextView> infoGrid(List<String[]> items) {
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14),dp(4),dp(14),dp(10)); card.setBackground(roundRect(c.surface,dp(14),c.border));
+        List<TextView> values=new ArrayList<>();
+        LinearLayout row=null;
+        for(String[] item:items) {
+            boolean full=(item.length>2&&"full".equals(item[2]))||item[1].length()>18;
+            if(row!=null&&(full||row.getChildCount()==2)) { padRow(row); row=null; }
+            if(row==null) { row=new LinearLayout(this); card.addView(row,new LinearLayout.LayoutParams(-1,-2)); }
+            LinearLayout cell=new LinearLayout(this); cell.setOrientation(LinearLayout.VERTICAL); cell.setPadding(0,dp(6),dp(8),0);
+            TextView label=text(item[0],12); label.setTextColor(c.textSecondary); label.setPadding(0,0,0,0);
+            TextView value=text(item[1],15); value.setPadding(0,0,0,0); value.setTextIsSelectable(true);
+            value.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
+            cell.addView(label); cell.addView(value); values.add(value);
+            row.addView(cell,new LinearLayout.LayoutParams(0,-2,1));
+            if(full) row=null;
+        }
+        if(row!=null) padRow(row);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(4); body.addView(card,lp);
+        infoGroup=null;
+        return values;
+    }
+    /** Linha com uma só célula: espaço vazio no lugar da segunda, para manter as colunas alinhadas. */
+    private void padRow(LinearLayout row) {
+        if(row.getChildCount()==1) row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
     }
     private void wifiCard(String title,String[][] metrics) {
         LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(14),dp(12),dp(14),dp(12));
@@ -461,41 +665,32 @@ public class MainActivity extends Activity {
         return khz>0?String.format(Locale.getDefault(),"até %.1f GHz",khz/1_000_000.0):"Não informado pelo sistema";
     }
     private void addDeviceInfo() {
-        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(12),dp(8),dp(12),dp(8));
-        card.setBackground(roundRect(c.surface,dp(14),c.border));
-        TextView heading=text("Informações do dispositivo",18);
-        heading.setTypeface(null,android.graphics.Typeface.BOLD);
-        heading.setTextColor(c.text);
-        card.addView(heading);
-
+        // Um só cartão: nome comercial em destaque, link da ficha técnica e dados técnicos em grade de 2 colunas.
+        String name=deviceMarketName();
+        TextView label=text("Aparelho",12); label.setTextColor(c.textSecondary); label.setPadding(0,0,0,0);
+        TextView heading=text(name,19); heading.setTypeface(null,android.graphics.Typeface.BOLD); heading.setPadding(0,0,0,0);
+        // Sites de ficha técnica bloqueiam leitura automática: o link abre uma busca do Google (TudoCelular, GSMArena etc.).
+        // Nome comercial + código do modelo evita confundir versões parecidas.
+        String model=Build.MODEL==null?"":Build.MODEL.trim();
+        String query=(name.toLowerCase(Locale.ROOT).contains(model.toLowerCase(Locale.ROOT))?name:name+" "+model)+" ficha técnica";
+        TextView spec=text("Conferir na ficha técnica ›",13); spec.setTextColor(c.link); spec.setPadding(0,dp(2),0,dp(4));
+        spec.setOnClickListener(v->openExternal("https://www.google.com/search?q="+Uri.encode(query),null));
+        label.setPadding(0,dp(6),0,0);
         ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();
         ((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(memory);
         String cpu=Build.VERSION.SDK_INT>=31&&!Build.SOC_MODEL.isBlank()?Build.SOC_MODEL:Build.HARDWARE;
-        String[][] details={
-            {"▤","RAM",android.text.format.Formatter.formatShortFileSize(this,memory.totalMem)},
-            {"▦","CPU",cpu+"\n"+Runtime.getRuntime().availableProcessors()+" núcleos • "+cpuClockText()},
-            {"▣","Modelo",Build.MODEL},
-            {"◉","Marca",Build.MANUFACTURER},
-            {"◉","Android",Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")"}
-        };
-        for(String[] detail:details) {
-            LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView icon=text(detail[0],22); icon.setGravity(Gravity.CENTER);
-            icon.setTextColor(c.accent);
-            row.addView(icon,new LinearLayout.LayoutParams(dp(34),-2));
-            LinearLayout content=new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL);
-            TextView label=text(detail[1],12); label.setTextColor(c.textSecondary);
-            label.setPadding(0,dp(2),0,0);
-            TextView value=text(detail[2],15); value.setTextColor(c.text);
-            value.setTypeface(null,android.graphics.Typeface.BOLD);
-            value.setMaxLines(detail[1].equals("CPU")?3:2);
-            value.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            content.addView(label); content.addView(value);
-            row.addView(content,new LinearLayout.LayoutParams(0,-2,1));
-            card.addView(row);
-        }
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8); body.addView(card,lp);
+        String brand=Build.MANUFACTURER==null?"":Build.MANUFACTURER.trim();
+        if(!brand.isEmpty()) brand=brand.substring(0,1).toUpperCase(Locale.ROOT)+brand.substring(1);
+        infoGrid(List.of(
+            new String[]{"Marca",brand},
+            new String[]{"Modelo",model},
+            new String[]{"Android",Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")"},
+            new String[]{"RAM",android.text.format.Formatter.formatShortFileSize(this,memory.totalMem)},
+            new String[]{"Processador",cpu},
+            new String[]{"Núcleos",Runtime.getRuntime().availableProcessors()+" · "+cpuClockText()}
+        ));
+        LinearLayout card=(LinearLayout)body.getChildAt(body.getChildCount()-1); // cartão criado pelo infoGrid
+        card.addView(label,0); card.addView(heading,1); card.addView(spec,2);
     }
     private void addWifiStandards() {
         LinearLayout card=new LinearLayout(this); card.setOrientation(1);
@@ -505,7 +700,7 @@ public class MainActivity extends Activity {
         TextView title=text("Suporte a padrões Wi-Fi",18); title.setTextColor(c.text); title.setTypeface(null,android.graphics.Typeface.BOLD);
         TextView arrow=text(wifiStandardsExpanded?"⌃":"⌄",20); arrow.setGravity(Gravity.END);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1)); header.addView(arrow);
-        header.setOnClickListener(v->{wifiStandardsExpanded=!wifiStandardsExpanded;show(1);});
+        header.setOnClickListener(v->{wifiStandardsExpanded=!wifiStandardsExpanded;show(tab);});
         card.addView(header);
         if(wifiStandardsExpanded) {
             boolean band24=false,band5=false,band6=false;
@@ -534,7 +729,7 @@ public class MainActivity extends Activity {
                 bandText(false,band5,false),
                 bandText(band24,band5,false),
                 "6 GHz (estendido)",
-                bandText(band24,band5,sixGhz==SIX_GHZ_CONFIRMED)
+                "2,4/5/6 GHz" // faixas do padrão Wi-Fi 7 (802.11be)
             };
             boolean[] supported={
                 legacy&&(band24||band5),
@@ -581,17 +776,7 @@ public class MainActivity extends Activity {
             }
             TextView note=text("Dados fornecidos pelo Android e pelo firmware Wi-Fi. \"Em uso agora\" é o padrão da conexão atual (comprovado). O 6 GHz é confirmado pelos canais liberados no aparelho, por redes 6 GHz detectadas ou por conexão em 6 GHz."
                     +(sixGhz==SIX_GHZ_UNVERIFIED?" \"?\" = o driver declara 6 GHz, mas não foi possível confirmar: "+sixGhzReason+".":""),12);
-            note.setTextColor(c.textMuted); card.addView(note);
-            // Sites de ficha técnica bloqueiam leitura automática (verificação anti-robô) e a busca do TudoCelular
-            // é feita por script: o link abre uma busca do Google, que leva à ficha (TudoCelular, GSMArena etc.).
-            String name=deviceMarketName();
-            TextView spec=text("Conferir na ficha técnica do "+name+" ›",13);
-            spec.setTextColor(c.link); spec.setPadding(0,dp(10),0,dp(4));
-            // Nome comercial + código do modelo (evita confundir versões parecidas) + a pergunta direta.
-            String model=Build.MODEL==null?"":Build.MODEL.trim();
-            String query=(name.toLowerCase(Locale.ROOT).contains(model.toLowerCase(Locale.ROOT))?name:name+" "+model)+" qual tipo de Wi-Fi suporta";
-            spec.setOnClickListener(v->openExternal("https://www.google.com/search?q="+Uri.encode(query),null));
-            card.addView(spec);
+            note.setTextColor(c.textMuted); note.setPadding(0,dp(4),0,dp(4)); card.addView(note);
         }
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8); body.addView(card,lp);
     }
@@ -729,16 +914,19 @@ public class MainActivity extends Activity {
         for(ScanResult ap:wifiNetworks) if(connected.getBSSID()!=null&&connected.getBSSID().equalsIgnoreCase(ap.BSSID)) {current=ap;break;}
         section("REDE CONECTADA");
         TextView heading=text(ssid,23); heading.setTypeface(null,android.graphics.Typeface.BOLD); body.addView(heading);
-        infoRow("Banda",wifiBand(frequency));
-        infoRow("Frequência",frequency>0?frequency+" MHz":"Não informada");
-        infoRow("Canal",primaryChannel>0?String.valueOf(primaryChannel):"Não informado");
-        infoRow("Largura do canal",current==null?"Não informada":width(current.channelWidth)+" MHz");
-        infoRow("Sinal",connected.getRssi()+" dBm");
-        infoRow("BSSID / MAC do ponto de acesso",connected.getBSSID()==null?"Não informado":connected.getBSSID());
-        infoRow("Segurança",current==null?"Não informada":current.capabilities);
-        infoRow("Padrão Wi-Fi",wifiStandard(connected));
-        infoRow("PHY de recepção",connected.getRxLinkSpeedMbps()+" Mbps");
-        infoRow("PHY de transmissão",connected.getTxLinkSpeedMbps()+" Mbps");
+        // Layout compacto: grandezas relacionadas na mesma linha.
+        int wide=dp(420); // valores combinados são mais longos que o padrão do infoRow
+        infoRow("Rádio",wifiBand(frequency)+(primaryChannel>0?" · Canal "+primaryChannel:"")+(frequency>0?" · "+frequency+" MHz":"")).setMaxWidth(wide);
+        String security=current==null?"Segurança não informada":NetUtils.securityLabel(current.capabilities);
+        String linkPrefix=security+(current==null?"":" · "+width(current.channelWidth)+" MHz")+" · ";
+        android.text.SpannableStringBuilder link=new android.text.SpannableStringBuilder(linkPrefix+connected.getRssi()+" dBm");
+        link.setSpan(new android.text.style.ForegroundColorSpan(signalColor(connected.getRssi())),linkPrefix.length(),link.length(),0);
+        TextView linkRow=infoRow("Enlace",""); linkRow.setMaxWidth(wide); linkRow.setText(link);
+        infoRow("Padrão",wifiStandard(connected)+" · "+(connected.getBSSID()==null?"BSSID não informado":connected.getBSSID())).setMaxWidth(wide);
+        android.text.SpannableStringBuilder phy=new android.text.SpannableStringBuilder();
+        phy.append("↓ ",new android.text.style.ForegroundColorSpan(0xff4cd07d),0).append(String.valueOf(connected.getRxLinkSpeedMbps())).append("   ")
+           .append("↑ ",new android.text.style.ForegroundColorSpan(0xfff2c94c),0).append(String.valueOf(connected.getTxLinkSpeedMbps())).append(" Mbps");
+        TextView phyRow=infoRow("PHY",""); phyRow.setMaxWidth(wide); phyRow.setText(phy);
         section("PONTOS DE ACESSO • 2,4 / 5 / 6 GHz");
         note("Rádios agrupados pelo prefixo BSSID; o SSID também é usado para encontrar bandas com nomes diferentes. O modelo exato pode não ser identificável.");
         note("Fabricante consultado pela OUI: são enviados apenas os 3 primeiros bytes do BSSID.");
@@ -796,10 +984,17 @@ public class MainActivity extends Activity {
             }
             vendorCache.put(oui,vendor);
             vendorPending.remove(oui);
+            final String result=vendor;
             runOnUiThread(()->{
                 if(isDestroyed()) return;
-                if(tab==1&&wifiDetail) show(1);
-                else if(tab==3) refreshDeviceVendors();
+                // Atualiza só os textos que aguardavam este fabricante: redesenhar a lista a cada resposta a faria pular para o topo.
+                List<TextView> waiting=pendingVendorViews.remove(oui);
+                if(waiting!=null) {
+                    boolean known=!result.equals("Consulta indisponível")&&!result.equals("Não registrado");
+                    for(TextView view:waiting) if(view.getTag() instanceof java.util.function.Function<?,?> f)
+                        view.setText(((java.util.function.Function<String,String>)f).apply(known?WpsInfo.shortMaker(result):""));
+                }
+                if(tab==3) refreshDeviceVendors();
             });
         });
         return vendorPending.contains(oui)?"Consultando…":"Não identificado";
@@ -814,7 +1009,8 @@ public class MainActivity extends Activity {
         headingRow.addView(icon); headingRow.addView(name,new LinearLayout.LayoutParams(0,-2,1));
         TextView count=text(accessPoints.size()+" "+(accessPoints.size()==1?"rádio":"rádios"),12);
         count.setTextColor(c.textMuted); headingRow.addView(count); card.addView(headingRow);
-        TextView vendor=text("Fabricante: "+manufacturerFor(accessPoints.get(0).BSSID),13);
+        // Modelo anunciado pelo roteador (WPS) ou, sem ele, o fabricante pelo MAC.
+        TextView vendor=deviceLabelView(accessPoints,"","",13);
         vendor.setTextColor(c.link); vendor.setPadding(dp(34),0,0,dp(3)); card.addView(vendor);
         for(int index=0;index<accessPoints.size();index++) {
             ScanResult ap=accessPoints.get(index);
@@ -854,6 +1050,90 @@ public class MainActivity extends Activity {
         }
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(10); body.addView(card,lp);
     }
+    // ---------- Identificação por rede e por equipamento ----------
+
+    /** Paleta do espectro; cada rede (SSID) recebe sempre a mesma cor, no gráfico e na lista. */
+    private static final int[] NETWORK_COLORS={0xff6eb9ff,0xfff28aba,0xff82e8d0,0xffa9a0ff,0xffffe878,0xffc4d96b,0xffffa6c5};
+    /** Cor de cada rede, fixa enquanto o app estiver aberto (não troca a cada nova varredura). */
+    private final Map<String,Integer> assignedNetworkColors=new HashMap<>();
+    /** Redes novas recebem, por ordem de sinal, a primeira cor ainda não usada pelas redes visíveis. */
+    private Map<String,Integer> networkColors() {
+        Map<String,Integer> strongest=new HashMap<>();
+        for(ScanResult ap:wifiNetworks) strongest.merge(networkKey(ap),ap.level,Math::max);
+        List<String> order=new ArrayList<>(strongest.keySet());
+        order.sort((a,b)->Integer.compare(strongest.get(b),strongest.get(a)));
+        Map<Integer,Integer> inUse=new HashMap<>();
+        for(String key:order) { Integer color=assignedNetworkColors.get(key); if(color!=null) inUse.merge(color,1,Integer::sum); }
+        for(String key:order) {
+            if(assignedNetworkColors.containsKey(key)) continue;
+            int best=NETWORK_COLORS[0], fewest=Integer.MAX_VALUE;
+            for(int color:NETWORK_COLORS) { int n=inUse.getOrDefault(color,0); if(n<fewest) { fewest=n; best=color; } }
+            assignedNetworkColors.put(key,best); inUse.merge(best,1,Integer::sum);
+        }
+        return assignedNetworkColors;
+    }
+    private String networkKey(ScanResult ap) {
+        String ssid=ap.SSID==null?"":cleanSsid(ap.SSID);
+        return ssid.isEmpty()?"<oculto>:"+ap.BSSID:ssid;
+    }
+    /**
+     * Equipamento físico: os rádios de um mesmo aparelho só mudam o último byte do BSSID. O bit "administrado
+     * localmente" (MAC criado pelo roteador, ex.: 8e:… em vez de 8c:…) é zerado para juntar ao MAC de fábrica.
+     */
+    private String deviceKey(String bssid) {
+        String family=bssidFamily(bssid);
+        if(family==null) return "?"+bssid;
+        try { int first=Integer.parseInt(family.substring(0,2),16)&~0x02; return String.format(Locale.ROOT,"%02X",first)+family.substring(2); }
+        catch(NumberFormatException e) { return family; }
+    }
+    /** WPS anunciado pelo rádio (sem internet); null se o roteador não anunciar. */
+    private WpsInfo wpsOf(ScanResult ap) {
+        try {
+            List<byte[]> vendor=new ArrayList<>();
+            for(ScanResult.InformationElement e:ap.getInformationElements()) if(e.getId()==221) {
+                java.nio.ByteBuffer b=e.getBytes().duplicate(); byte[] raw=new byte[b.remaining()]; b.get(raw); vendor.add(raw);
+            }
+            return WpsInfo.parse(vendor);
+        } catch(RuntimeException e) { return null; }
+    }
+    /** Textos de fabricante pelo MAC que ainda aguardam a consulta: atualizados no lugar, sem redesenhar a lista. */
+    private final Map<String,List<TextView>> pendingVendorViews=new HashMap<>();
+    /**
+     * Linha do equipamento: "ZTE · ZXHN F6645P". Modelo pelo WPS; fabricante pelo WPS ou, quando ele traz o chip
+     * ou a operadora (Ralink, Claro-BR), pelo MAC de fábrica (OUI).
+     */
+    private TextView deviceLabelView(List<ScanResult> radios,String prefix,String suffix,int size) {
+        String model="", maker="";
+        for(ScanResult ap:radios) {
+            WpsInfo w=wpsOf(ap); if(w==null) continue;
+            if(model.isEmpty()) model=w.model();
+            if(maker.isEmpty()) maker=w.maker();
+        }
+        final String finalModel=model;
+        java.util.function.Function<String,String> compose=m->{
+            String who=m==null||m.isEmpty()?"Fabricante não identificado":m;
+            return prefix+(finalModel.isEmpty()?who+" · modelo não anunciado":who+" · "+finalModel)+suffix;
+        };
+        TextView view=text("",size);
+        if(!maker.isEmpty()) { view.setText(compose.apply(maker)); return view; }
+        String key=deviceKey(radios.get(0).BSSID);
+        if(key.startsWith("?")) { view.setText(compose.apply("")); return view; }
+        String oui=key.substring(0,8);
+        String vendor=manufacturerFor(oui+":00:00:00");
+        boolean pending=vendor.equals("Consultando…");
+        boolean known=!pending&&!vendor.equals("Não identificado")&&!vendor.equals("Consulta indisponível")&&!vendor.equals("Não registrado");
+        view.setText(compose.apply(pending?"Consultando fabricante…":known?WpsInfo.shortMaker(vendor):""));
+        if(pending) { view.setTag(compose); pendingVendorViews.computeIfAbsent(oui,k->new ArrayList<>()).add(view); }
+        return view;
+    }
+    /** Agrupa os rádios por equipamento, mantendo a ordem (mais forte primeiro). */
+    private List<List<ScanResult>> byDevice(List<ScanResult> radios) {
+        LinkedHashMap<String,List<ScanResult>> devices=new LinkedHashMap<>();
+        for(ScanResult ap:radios) devices.computeIfAbsent(deviceKey(ap.BSSID),k->new ArrayList<>()).add(ap);
+        List<List<ScanResult>> list=new ArrayList<>(devices.values());
+        list.sort((a,b)->Integer.compare(strongestSignal(b),strongestSignal(a)));
+        return list;
+    }
     private int strongestSignal(List<ScanResult> accessPoints) {
         int strongest=-127;
         for(ScanResult ap:accessPoints) strongest=Math.max(strongest,ap.level);
@@ -873,20 +1153,31 @@ public class MainActivity extends Activity {
         for(List<ScanResult> group:groups)
             Collections.sort(group,(a,b)->bandOf(a.frequency)==bandOf(b.frequency)?Integer.compare(b.level,a.level):Integer.compare(bandOf(a.frequency),bandOf(b.frequency)));
         Collections.sort(groups,(a,b)->Integer.compare(strongestSignal(b),strongestSignal(a)));
+        Map<String,Integer> networkColor=networkColors();
         for(List<ScanResult> group:groups) {
             ScanResult strongest=group.get(0);
             boolean active=connected!=null&&connected.getBSSID()!=null&&group.stream().anyMatch(ap->connected.getBSSID().equalsIgnoreCase(ap.BSSID));
             String ssid=strongest.SSID==null||strongest.SSID.isEmpty()?"<oculto>":cleanSsid(strongest.SSID);
+            // Faixa lateral com a mesma cor da rede no espectro.
+            LinearLayout outer=new LinearLayout(this); outer.setBackground(roundRect(c.surface,dp(14),c.border)); outer.setClipToOutline(true);
+            View stripe=new View(this); stripe.setBackgroundColor(networkColor.getOrDefault(networkKey(strongest),NETWORK_COLORS[0]));
+            outer.addView(stripe,new LinearLayout.LayoutParams(dp(6),-1));
             LinearLayout card=new LinearLayout(this); card.setOrientation(1); card.setPadding(dp(12),dp(8),dp(12),dp(8));
-            card.setBackground(roundRect(c.surface,dp(14),c.border));
+            outer.addView(card,new LinearLayout.LayoutParams(0,-2,1));
+            List<List<ScanResult>> devices=byDevice(group);
             LinearLayout heading=new LinearLayout(this); heading.setGravity(Gravity.CENTER_VERTICAL);
-            TextView dot=text("●",15); dot.setTextColor(signalColor(strongestSignal(group)));
-            TextView network=text(ssid+(active?"  •  CONECTADO":""),15); network.setMaxLines(1); network.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            heading.addView(dot); heading.addView(network,new LinearLayout.LayoutParams(0,-2,1));
-            TextView count=text(group.size()+" "+(group.size()==1?"ponto":"pontos"),11); count.setTextColor(c.textMuted); heading.addView(count);
+            TextView network=text(ssid,16); network.setTypeface(null,android.graphics.Typeface.BOLD); network.setMaxLines(1); network.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            heading.addView(network,new LinearLayout.LayoutParams(0,-2,1));
+            String counts=(devices.size()>1?devices.size()+" equipamentos · ":"")+group.size()+" "+(group.size()==1?"rádio":"rádios");
+            TextView count=text(counts,11); count.setTextColor(c.textMuted); heading.addView(count);
             card.addView(heading);
-            for(int i=0;i<group.size();i++) {
-                ScanResult ap=group.get(i);
+            for(List<ScanResult> device:devices) {
+                boolean deviceActive=connected!=null&&connected.getBSSID()!=null&&device.stream().anyMatch(ap->connected.getBSSID().equalsIgnoreCase(ap.BSSID));
+                TextView model=deviceLabelView(device,"⌂  ",deviceActive?"  •  CONECTADO":"",13);
+                model.setTextColor(deviceActive?c.good:c.text); model.setPadding(0,dp(6),0,dp(1));
+                card.addView(model);
+            for(int i=0;i<device.size();i++) {
+                ScanResult ap=device.get(i);
                 LinearLayout radio=new LinearLayout(this); radio.setGravity(Gravity.CENTER_VERTICAL); radio.setPadding(dp(18),dp(3),0,dp(3));
                 LinearLayout radioInfo=new LinearLayout(this); radioInfo.setOrientation(LinearLayout.VERTICAL);
                 TextView details=text(bandName(bandOf(ap.frequency))+" • Canal "+channel(ap.frequency)+" ("+width(ap.channelWidth)+" MHz)",13);
@@ -896,13 +1187,14 @@ public class MainActivity extends Activity {
                 TextView signal=text(ap.level+" dBm",14); signal.setGravity(Gravity.END|Gravity.CENTER_VERTICAL); signal.setTextColor(signalColor(ap.level));
                 radio.addView(radioInfo,new LinearLayout.LayoutParams(0,-2,1)); radio.addView(signal);
                 card.addView(radio);
-                if(i<group.size()-1) {
+                if(i<device.size()-1) {
                     View divider=new View(this); divider.setBackgroundColor(c.divider);
                     LinearLayout.LayoutParams dividerLp=new LinearLayout.LayoutParams(-1,dp(1)); dividerLp.leftMargin=dp(18); card.addView(divider,dividerLp);
                 }
             }
-            if(active) card.setOnClickListener(v->{wifiDetail=true;show(1);});
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8); body.addView(card,lp);
+            }
+            if(active) outer.setOnClickListener(v->{wifiDetail=true;show(1);});
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8); body.addView(outer,lp);
         }
     }
 
@@ -917,8 +1209,7 @@ public class MainActivity extends Activity {
             for(int db=-40;db>=-90;db-=10) {float y=top+(maxDb-db)/(maxDb-minDb)*(bottom-top); canvas.drawLine(left,y,right,y,paint);}
             paint.setTextSize(dp(10)); paint.setColor(c.textMuted);
             for(int c=0;c<6;c++) {float y=top+(maxDb-(-40-c*10))/(maxDb-minDb)*(bottom-top); canvas.drawText(""+(-40-c*10),dp(2),y+dp(4),paint);}
-            int[] colors={0xff82e8d0,0xff6eb9ff,0xfff28aba,0xffa9a0ff,0xffffa6c5,0xffc4d96b,0xffffe878};
-            int ci=0;
+            Map<String,Integer> networkColor=networkColors(); // mesma cor da faixa do cartão na lista
             for(ScanResult ap:wifiNetworks) {
                 if(bandOf(ap.frequency)!=band) continue;
                 float center=ap.frequency, span=20;
@@ -926,7 +1217,7 @@ public class MainActivity extends Activity {
                 float x1=left+(Math.max(minF,center-span/2)-minF)/(maxF-minF)*(right-left);
                 float x2=left+(Math.min(maxF,center+span/2)-minF)/(maxF-minF)*(right-left);
                 float y=top+(maxDb-Math.max(minDb,Math.min(maxDb,ap.level)))/(maxDb-minDb)*(bottom-top);
-                float base=bottom; int color=colors[ci++%colors.length];
+                float base=bottom; int color=networkColor.getOrDefault(networkKey(ap),NETWORK_COLORS[0]);
                 android.graphics.Path path=new android.graphics.Path(); path.moveTo(x1,base); path.lineTo(x1+dp(5),y+dp(4)); path.lineTo(x2-dp(5),y+dp(4)); path.lineTo(x2,base); path.close();
                 paint.setStyle(android.graphics.Paint.Style.FILL); paint.setColor((color&0x00ffffff)|0x33000000); canvas.drawPath(path,paint);
                 paint.setStyle(android.graphics.Paint.Style.STROKE); paint.setStrokeWidth(dp(2)); paint.setColor(color); canvas.drawPath(path,paint);
@@ -1016,30 +1307,56 @@ public class MainActivity extends Activity {
             Network active=cm.getActiveNetwork();
             NetworkCapabilities caps=active==null?null:cm.getNetworkCapabilities(active);
             LinkProperties props=active==null?null:cm.getLinkProperties(active);
-            section("CONEXÃO ATIVA");
+            // Conexão no título da seção; dados agrupados por versão de IP em grade de 2 colunas.
             String connection=activeTransport(caps);
             if(caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                WifiInfo wi=wm.getConnectionInfo(); if(wi!=null&&wi.getSSID()!=null&&!wi.getSSID().equals("<unknown ssid>")) connection+=" ("+wi.getSSID().replace("\\\"","")+")";
+                // getSSID() devolve o nome entre aspas ("CLARO_XXXX"): remove as aspas.
+                WifiInfo wi=wm.getConnectionInfo(); if(wi!=null&&wi.getSSID()!=null&&!wi.getSSID().equals("<unknown ssid>")) connection+=" · "+wi.getSSID().replace("\"","");
             }
-            infoRow("Tipo de conexão",connection);
-            publicIpv4Value=infoRow("IPv4 externo","Consultando…");
-            publicIpv6Value=infoRow("IPv6 externo","Consultando…");
+            section("CONEXÃO ATIVA · "+(props==null?"sem rede ativa":connection));
 
-            section("CONEXÃO WI-FI");
-            if(props==null) infoRow("Estado","Sem rede ativa");
-            else {
+            List<String[]> v4=new ArrayList<>();
+            v4.add(new String[]{"IP externo","Consultando…"});
+            if(props!=null) {
                 boolean hasV4=false;
-                for(LinkAddress address:props.getLinkAddresses()) {
-                    InetAddress ip=address.getAddress();
-                    if(ip instanceof Inet4Address) { hasV4=true; infoRow("Endereço IP",ip.getHostAddress()+"/"+address.getPrefixLength()); infoRow("Máscara de sub-rede",subnetMask(address.getPrefixLength())); }
-                    else infoRow(ip.isLinkLocalAddress()?"Endereço IPv6 local":"Endereço IPv6",ip.getHostAddress());
+                for(LinkAddress address:props.getLinkAddresses()) if(address.getAddress() instanceof Inet4Address) {
+                    hasV4=true;
+                    v4.add(new String[]{"Endereço local",address.getAddress().getHostAddress()+"/"+address.getPrefixLength()});
+                    v4.add(new String[]{"Máscara",subnetMask(address.getPrefixLength())});
                 }
-                if(!hasV4) infoRow("Endereço IPv4","N/A");
-                for(RouteInfo route:props.getRoutes()) if(route.isDefaultRoute()) infoRow(route.getGateway() instanceof Inet6Address?"Gateway IPv6":"Gateway padrão",route.getGateway().getHostAddress());
-                for(InetAddress dns:props.getDnsServers()) infoRow(dns instanceof Inet4Address?"Servidor DNS IPv4":"Servidor DNS IPv6",dns.getHostAddress());
+                if(!hasV4) v4.add(new String[]{"Endereço local","N/A"});
+                for(RouteInfo route:props.getRoutes()) if(route.isDefaultRoute()&&route.getGateway() instanceof Inet4Address) v4.add(new String[]{"Gateway",route.getGateway().getHostAddress()});
+                int n=0;
+                for(InetAddress dns:props.getDnsServers()) if(dns instanceof Inet4Address) v4.add(new String[]{"DNS "+(++n),dns.getHostAddress()});
             }
-            button("Abrir ajustes de Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
-            button("Sobre o Técnico Analyzer",()->show(5));
+            section("IPv4");
+            publicIpv4Value=infoGrid(v4).get(0);
+
+            List<String[]> v6=new ArrayList<>();
+            v6.add(new String[]{"IP externo","Consultando…","full"}); // IPv6 completo não cabe em meia linha
+            if(props!=null) {
+                boolean hasV6=false;
+                for(LinkAddress address:props.getLinkAddresses()) if(address.getAddress() instanceof Inet6Address ip) {
+                    hasV6=true;
+                    v6.add(new String[]{ip.isLinkLocalAddress()?"Endereço local (link)":"Endereço global",ip.getHostAddress()});
+                }
+                if(!hasV6) v6.add(new String[]{"Endereço","Sem IPv6 nesta rede","full"});
+                for(RouteInfo route:props.getRoutes()) if(route.isDefaultRoute()&&route.getGateway() instanceof Inet6Address) v6.add(new String[]{"Gateway",route.getGateway().getHostAddress()});
+                int n=0;
+                for(InetAddress dns:props.getDnsServers()) if(dns instanceof Inet6Address) v6.add(new String[]{"DNS "+(++n),dns.getHostAddress()});
+            }
+            section("IPv6");
+            publicIpv6Value=infoGrid(v6).get(0);
+
+            // Atalhos lado a lado.
+            LinearLayout shortcuts=new LinearLayout(this);
+            Button wifiSettings=button("Ajustes de Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+            Button about=button("Sobre o app",()->show(5));
+            body.removeView(wifiSettings); body.removeView(about);
+            LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1), right=new LinearLayout.LayoutParams(0,-2,1);
+            left.rightMargin=dp(4); right.leftMargin=dp(4);
+            shortcuts.addView(wifiSettings,left); shortcuts.addView(about,right);
+            LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-1,-2); slp.topMargin=dp(8); body.addView(shortcuts,slp);
         } else if(index==1) {
             loadWifiScanCache();
             WifiInfo connected=wm==null?null:wm.getConnectionInfo();
@@ -2324,6 +2641,8 @@ public class MainActivity extends Activity {
         super.onResume();
         // Voltando do painel de Wi-Fi: se já entrou na rede da etiqueta, oferece a configuração na hora.
         handler.postDelayed(this::checkLabelConnection,800);
+        // Voltando da tela "instalar apps desconhecidos": se liberou, segue para a instalação.
+        if(pendingUpdateApk!=null&&getPackageManager().canRequestPackageInstalls()&&pendingUpdateApk.exists()) installUpdate(pendingUpdateApk);
     }
     @Override protected void onDestroy() {
         stopConnectWatcher();

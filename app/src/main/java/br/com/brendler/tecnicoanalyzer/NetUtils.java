@@ -34,6 +34,28 @@ final class NetUtils {
         return -1;
     }
 
+    /**
+     * Segurança resumida a partir de ScanResult.capabilities, ex.: "[WPA2-PSK-CCMP-128][RSN-PSK-CCMP-128][ESS][WPS]" → "WPA2 (AES)".
+     * AES = CCMP/GCMP; TKIP aparece só quando é a única cifra (rede antiga).
+     */
+    static String securityLabel(String caps) {
+        if (caps == null || caps.isBlank()) return "Não informada";
+        String c = caps.toUpperCase(java.util.Locale.ROOT);
+        String mode;
+        if (c.contains("EAP-SUITE-B") || c.contains("EAP_SUITE_B")) mode = "WPA3-Enterprise";
+        else if (c.contains("EAP")) mode = c.contains("WPA3") ? "WPA3-Enterprise" : "WPA2-Enterprise";
+        else if (c.contains("SAE") && c.contains("PSK")) mode = "WPA2/WPA3";
+        else if (c.contains("SAE")) mode = "WPA3";
+        else if (c.contains("OWE")) mode = "Aberta (OWE)";
+        else if (c.contains("RSN") || c.contains("WPA2")) mode = "WPA2";
+        else if (c.contains("WPA")) mode = "WPA";
+        else if (c.contains("WEP")) return "WEP";
+        else return "Aberta";
+        if (c.contains("CCMP") || c.contains("GCMP")) return mode + " (AES)";
+        if (c.contains("TKIP")) return mode + " (TKIP)";
+        return mode;
+    }
+
     static String width(int w) {
         return switch (w) {
             case 0 -> "20";
