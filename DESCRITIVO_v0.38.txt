@@ -1,0 +1,33 @@
+Técnico Analyzer — versão 0.38 (inclui as mudanças da 0.37)
+
+ABA CÂMERA — ETIQUETA DO ROTEADOR (0.38)
+• Novo "Fotografar etiqueta do roteador" e "Abrir foto de etiqueta".
+• Reconhece rede Wi-Fi, senha Wi-Fi, IP da página de configuração, usuário e senha de acesso
+  (testado com etiquetas Claro de ZTE, Sagemcom, KAON e MitraStar). Quando a etiqueta tem QR Code
+  de Wi-Fi, rede e senha vêm dele.
+• Etiquetas com duas "Senha": cada uma vai para o campo certo pelo rótulo acima (SSID ou Usuário).
+• Os campos aparecem para conferência e correção antes de usar (a leitura pode trocar 0/O, 1/l/I
+  e símbolos como $ por S). "Ver texto lido da etiqueta" mostra o texto completo reconhecido.
+• "Conectar ao Wi-Fi": salva a rede e abre o painel de Wi-Fi para conectar.
+• "Acessar configurações": abre a página do roteador dentro do app com usuário e senha já
+  preenchidos (o técnico toca em Entrar). Se o aparelho não estiver na rede da etiqueta, o app pede
+  uma conexão temporária a ela; ao sair da tela o aparelho volta para a rede anterior (se não voltar,
+  o app avisa e oferece o painel de Wi-Fi). "Usar rede atual" para Wi-Fi renomeado.
+• Conectado à rede da etiqueta, o IP é conferido com o gateway (corrige leituras como 192.168.9.1).
+• Senhas não são salvas nem entram no relatório.
+• Permissões: CHANGE_NETWORK_STATE (conexão temporária) e tráfego HTTP liberado para as páginas
+  dos roteadores na rede local.
+
+ABA HFC (0.37)
+• Nova aba com a Calculadora HFC (RG6/RG11, divisores e DCs), funcionando sem internet.
+• Botão Limpar zera sinais, metragem e passivos.
+
+SUPORTE A PADRÕES WI-FI (0.37)
+• Wi-Fi 6E deixou de aparecer com ✓ em aparelhos sem 6 GHz liberado: o suporte é confirmado pelos
+  canais permitidos no aparelho ou por redes 6 GHz detectadas. Quando o firmware não permite
+  confirmar, aparece "?" com o motivo.
+
+Testes: 43 testes unitários, incluindo leituras reais de etiquetas. Testado no POCO Pad (Android 16)
+e POCO X5 Pro (Android 14) com Sagemcom F@ST3896 e ZTE Z1320.
+
+Versão Android: 0.38 (versionCode 29)

@@ -66,7 +66,9 @@ public class MainActivity extends Activity {
     private List<ScanResult> wifiNetworks = new ArrayList<>();
     private Uri photo;
     private String photoPath;
-    private boolean photoQr;
+    /** Modo da foto em andamento: texto livre, QR Code Wi-Fi ou etiqueta do roteador. */
+    private int photoMode;
+    private static final int MODE_TEXT=0, MODE_QR=1, MODE_LABEL=2;
     private BroadcastReceiver scanReceiver;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Runnable scanTimeout;
@@ -77,7 +79,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private LinearLayout infoGroup;
     private static final String REPORT_FILE = "report.txt";
-    private static final int PICK_TEXT = 11, PICK_QR = 12, PHOTO = 13, SAVE_WIFI = 14;
+    private static final int PICK_TEXT = 11, PICK_QR = 12, PHOTO = 13, SAVE_WIFI = 14, PICK_LABEL = 15;
     interface Job { String run() throws Exception; }
     private static final class DeviceEntry {
         final String address, evidence;
@@ -93,7 +95,7 @@ public class MainActivity extends Activity {
         wm = (WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
         int startTab=0;
         if (state != null) {
-            photo = state.getParcelable("photo"); photoPath = state.getString("photoPath"); photoQr = state.getBoolean("qr");
+            photo = state.getParcelable("photo"); photoPath = state.getString("photoPath"); photoMode = state.getInt("mode", MODE_TEXT);
             startTab = state.getInt("tab", 0);
             report.append(loadReport());
         } else {
@@ -167,8 +169,8 @@ public class MainActivity extends Activity {
         themeToggle.setOnClickListener(v->toggleTheme());
         header.addView(themeToggle);
         page.addView(header);
-        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre"};
-        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute e portas TCP","Dispositivos na rede local","QR Code Wi-Fi e leitura de texto","Versão, novidades e privacidade"};
+        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre","Calculadora HFC","Configuração do roteador"};
+        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute e portas TCP","Dispositivos na rede local","Etiqueta do roteador, QR Code Wi-Fi e texto","Versão, novidades e privacidade","RG6 / RG11 · Divisores · DCs","Página de acesso com login da etiqueta"};
         TextView title=text(titles[index],26); title.setTypeface(null,android.graphics.Typeface.BOLD); title.setPadding(0,dp(8),0,0);
         TextView subtitle=text(subtitles[index],13); subtitle.setTextColor(c.textSecondary); subtitle.setPadding(0,0,0,dp(8));
         page.addView(title); page.addView(subtitle);
@@ -177,14 +179,15 @@ public class MainActivity extends Activity {
         View line=new View(this); line.setBackgroundColor(c.divider);
         page.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
         LinearLayout nav=new LinearLayout(this); nav.setGravity(Gravity.CENTER_VERTICAL); nav.setPadding(0,dp(8),0,0);
-        String[] tabs={"Início","Wi-Fi","Testes","Varredura","Câmera"};
+        String[] tabs={"Início","Wi-Fi","Testes","Varredura","Câmera","HFC"};
+        int[] targets={0,1,2,3,4,6}; // 5 = Sobre, aberta pelo logo
         for(int i=0;i<tabs.length;i++) {
-            final int target=i; boolean selected=i==index;
-            TextView item=text(tabs[i],13); item.setGravity(Gravity.CENTER); item.setSingleLine(true);
+            final int target=targets[i]; boolean selected=target==index||(index==7&&target==4); // roteador abre a partir da Câmera
+            TextView item=text(tabs[i],12); item.setGravity(Gravity.CENTER); item.setSingleLine(true);
             item.setEllipsize(android.text.TextUtils.TruncateAt.END);
             item.setTypeface(null,selected?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
             item.setTextColor(selected?c.onAccent:c.textSecondary);
-            item.setPadding(dp(4),dp(11),dp(4),dp(11));
+            item.setPadding(dp(2),dp(11),dp(2),dp(11));
             item.setBackground(selected?pressable(c.accent,c.accent,dp(12)):pressable(Color.TRANSPARENT,Color.TRANSPARENT,dp(12)));
             item.setOnClickListener(v->show(target));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1f); lp.setMargins(dp(2),0,dp(2),0);
@@ -220,6 +223,14 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.38",
+            "Câmera: novo \"Fotografar etiqueta do roteador\". Reconhece rede Wi-Fi, senha Wi-Fi, IP de acesso, usuário e senha (ZTE, Sagemcom, KAON, MitraStar).\n"
+            + "Depois da foto: conectar ao Wi-Fi ou acessar a página de configuração com usuário e senha já preenchidos.\n"
+            + "Os campos podem ser corrigidos antes de usar; senhas não vão para o relatório."},
+        {"0.37",
+            "Nova aba HFC com a Calculadora HFC (RG6/RG11, divisores e DCs), funcionando sem internet.\n"
+            + "Botão Limpar na calculadora zera sinais, metragem e passivos.\n"
+            + "Suporte a Wi-Fi 6E: o 6 GHz agora é confirmado pelos canais liberados no aparelho; quando o firmware não permite confirmar, aparece \"?\" em vez de um ✓ indevido."},
         {"0.36",
             "Teste de velocidade passa a ser o primeiro item da aba Testes (saiu da aba Início)."},
         {"0.35",
@@ -304,7 +315,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putParcelable("photo", photo); out.putString("photoPath", photoPath); out.putBoolean("qr",photoQr);
+        out.putParcelable("photo", photo); out.putString("photoPath", photoPath); out.putInt("mode",photoMode);
         out.putInt("tab", tab);
         // O relatório (até 100 mil caracteres) vai para arquivo privado: no Bundle causaria TransactionTooLargeException.
         saveReport();
@@ -502,6 +513,10 @@ public class MainActivity extends Activity {
                     be=wm.isWifiStandardSupported(ScanResult.WIFI_STANDARD_11BE);
                 }
             } catch(RuntimeException ignored) { }
+            // is6GHzBandSupported() só reflete o driver/chip; muitos fabricantes deixam true
+            // mesmo com o 6 GHz desativado no produto. Confirma com canais permitidos e redes vistas.
+            int sixGhz=band6?sixGhzStatus():SIX_GHZ_NO;
+            band6=sixGhz!=SIX_GHZ_NO;
             String[] generations={"Wi-Fi 1, 2, 3","Wi-Fi 4","Wi-Fi 5","Wi-Fi 6","Wi-Fi 6E","Wi-Fi 7"};
             String[] standards={"802.11a,b,g","802.11n","802.11ac","802.11ax","802.11ax","802.11be"};
             String[] bands={
@@ -509,8 +524,8 @@ public class MainActivity extends Activity {
                 bandText(band24,band5,false),
                 bandText(false,band5,false),
                 bandText(band24,band5,false),
-                band6?"6 GHz (estendido)":"6 GHz (estendido)",
-                "2,4/5/6 GHz"
+                "6 GHz (estendido)",
+                bandText(band24,band5,sixGhz==SIX_GHZ_CONFIRMED)
             };
             boolean[] supported={
                 legacy&&(band24||band5),
@@ -526,18 +541,46 @@ public class MainActivity extends Activity {
                 TextView generation=text(generations[i],13); generation.setTextColor(c.text);
                 TextView standard=text(standards[i],13); standard.setTextColor(c.text);
                 TextView band=text(bands[i],12); band.setGravity(Gravity.END); band.setTextColor(c.textSecondary);
-                TextView mark=text(supported[i]?"✓":"×",16); mark.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-                mark.setTextColor(supported[i]?c.good:c.bad);
+                boolean unverified=supported[i]&&i==4&&sixGhz==SIX_GHZ_UNVERIFIED;
+                TextView mark=text(unverified?"?":supported[i]?"✓":"×",16); mark.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+                mark.setTextColor(unverified?c.warn:supported[i]?c.good:c.bad);
                 row.addView(generation,new LinearLayout.LayoutParams(dp(92),-2));
                 row.addView(standard,new LinearLayout.LayoutParams(0,-2,1));
                 row.addView(band,new LinearLayout.LayoutParams(dp(103),-2));
                 row.addView(mark,new LinearLayout.LayoutParams(dp(22),-2));
                 card.addView(row);
             }
-            TextView note=text("Dados fornecidos pelo Android e pelo firmware Wi-Fi. O fabricante pode não informar corretamente todas as capacidades.",12);
+            TextView note=text("Dados fornecidos pelo Android e pelo firmware Wi-Fi. O 6 GHz é confirmado pelos canais liberados no aparelho ou por redes 6 GHz detectadas."
+                    +(sixGhz==SIX_GHZ_UNVERIFIED?" \"?\" = o driver declara 6 GHz, mas não foi possível confirmar: "+sixGhzReason+".":""),12);
             note.setTextColor(c.textMuted); card.addView(note);
         }
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8); body.addView(card,lp);
+    }
+    private static final int SIX_GHZ_NO=0, SIX_GHZ_UNVERIFIED=1, SIX_GHZ_CONFIRMED=2;
+    private static final int WIFI_BAND_6_GHZ=8; // WifiScanner.WIFI_BAND_6_GHZ
+    /** Verifica se o 6 GHz está realmente utilizável, além do que o driver declara. */
+    /** Motivo de não conseguir confirmar o 6 GHz, exibido na nota do cartão. */
+    private String sixGhzReason="";
+    private int sixGhzStatus() {
+        sixGhzReason="";
+        for(ScanResult s:wifiNetworks) if(s.frequency>=5925&&s.frequency<=7125) return SIX_GHZ_CONFIRMED;
+        if(wm==null||!wm.isWifiEnabled()) { sixGhzReason="ative o Wi-Fi para confirmar"; return SIX_GHZ_UNVERIFIED; }
+        try {
+            List<android.net.wifi.WifiAvailableChannel> channels=Build.VERSION.SDK_INT>=34
+                    ?wm.getAllowedChannels(WIFI_BAND_6_GHZ,android.net.wifi.WifiAvailableChannel.OP_MODE_STA)
+                    :Build.VERSION.SDK_INT>=31
+                    ?wm.getUsableChannels(WIFI_BAND_6_GHZ,android.net.wifi.WifiAvailableChannel.OP_MODE_STA)
+                    :null;
+            if(channels!=null) return channels.isEmpty()?SIX_GHZ_NO:SIX_GHZ_CONFIRMED;
+            sixGhzReason="este Android não informa os canais liberados";
+        } catch(SecurityException e) {
+            sixGhzReason="conceda a permissão de localização/dispositivos próximos";
+        } catch(UnsupportedOperationException e) {
+            sixGhzReason="o firmware deste aparelho não informa os canais liberados; uma rede 6 GHz detectada na aba Wi-Fi confirma o suporte";
+        } catch(RuntimeException e) {
+            sixGhzReason="não foi possível consultar os canais liberados";
+        }
+        return SIX_GHZ_UNVERIFIED;
     }
     private String legacyBandText(boolean band24,boolean band5) {
         if(band5&&band24) return "5/2,4 GHz";
@@ -870,6 +913,8 @@ public class MainActivity extends Activity {
     private void show(int index) {
         if (busy) { Toast.makeText(this,"Aguarde o teste atual terminar.",Toast.LENGTH_SHORT).show(); return; }
         if(index!=3&&deviceDetail){deviceDetail=false;stopBonjourScan();}
+        if(tab==7&&index!=7) leaveRouter();
+        if(index==7&&routerTarget==null) index=4; // após recriar a Activity os dados da etiqueta não são restaurados
         tab = index;
         page = new LinearLayout(this); page.setOrientation(1); page.setBackgroundColor(c.bg);
         page.setPadding(dp(16),dp(12),dp(16),dp(8));
@@ -878,6 +923,13 @@ public class MainActivity extends Activity {
             v.setPadding(dp(16)+bars.left,dp(12)+bars.top,dp(16)+bars.right,dp(8)+bars.bottom); return insets;
         });
         addHeader(index);
+        if(index==6||index==7) {
+            // Calculadora e página do roteador rolam dentro do WebView; sem ScrollView nem puxar para atualizar.
+            page.addView(index==6?hfcCalculator():routerPage(),new LinearLayout.LayoutParams(-1,0,1));
+            addBottomNav(index);
+            setContentView(page);
+            return;
+        }
         pullRefresh=new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this);
         pullRefresh.setColorSchemeColors(c.accent,c.link);
         pullRefresh.setProgressBackgroundColorSchemeColor(c.surface);
@@ -945,10 +997,14 @@ public class MainActivity extends Activity {
             if(deviceDetail&&selectedDevice!=null) addDeviceDetailUi(selectedDevice);
             else addDeviceScanUi();
         } else if(index==4) {
-            primary(button("Fotografar QR Code Wi-Fi",()->capture(true)));
-            button("Abrir foto de QR Code Wi-Fi",()->pick(true));
-            primary(button("Fotografar e extrair texto",()->capture(false)));
-            button("Extrair texto de uma imagem",()->pick(false));
+            // Etiqueta do roteador primeiro: é o uso mais comum em campo.
+            primary(button("Fotografar etiqueta do roteador",()->capture(MODE_LABEL)));
+            button("Abrir foto de etiqueta",()->pick(MODE_LABEL));
+            note("Lê rede Wi-Fi, senha Wi-Fi, IP, usuário e senha de acesso da etiqueta (ZTE, Sagemcom, KAON, MitraStar e outros). Depois pergunta se quer conectar ao Wi-Fi ou abrir a página de configuração com o login já preenchido.");
+            primary(button("Fotografar QR Code Wi-Fi",()->capture(MODE_QR)));
+            button("Abrir foto de QR Code Wi-Fi",()->pick(MODE_QR));
+            button("Fotografar e extrair texto",()->capture(MODE_TEXT));
+            button("Extrair texto de uma imagem",()->pick(MODE_TEXT));
             note("OCR e QR processados no aparelho pelo ML Kit. Conexão Wi-Fi exige confirmação do Android. WPA/WPA2 pessoal e redes abertas; WEP e redes corporativas não implementados. Fotos tiradas pelo app são apagadas após a leitura; senhas não entram no relatório.");
         } else if(index==5) {
             addAboutUi();
@@ -969,6 +1025,35 @@ public class MainActivity extends Activity {
             if(lastScanOutput!=null&&!deviceScanRunning) renderDeviceScanResults(lastScanOutput);
             else handler.post(()->startDeviceScan(false));
         }
+    }
+    // ---------- Calculadora HFC (assets/hfc/index.html, cópia de github.com/fbrendler/calculadora-hfc) ----------
+
+    /** Mantida entre trocas de aba para não perder os valores digitados. */
+    private android.webkit.WebView hfcWeb;
+    private android.view.View hfcCalculator() {
+        if(hfcWeb==null) {
+            hfcWeb=new android.webkit.WebView(this);
+            hfcWeb.getSettings().setJavaScriptEnabled(true);
+            hfcWeb.getSettings().setDomStorageEnabled(true);
+            hfcWeb.setBackgroundColor(Color.parseColor("#f7f7f7"));
+            hfcWeb.setWebViewClient(new android.webkit.WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView view,android.webkit.WebResourceRequest request) {
+                    String url=request.getUrl().toString();
+                    if(url.startsWith("file:///android_asset/")) return false;
+                    openExternal(url,null); // Relatar problema / página do projeto abrem no navegador
+                    return true;
+                }
+            });
+            hfcWeb.loadUrl("file:///android_asset/hfc/index.html");
+        } else if(hfcWeb.getParent() instanceof android.view.ViewGroup parent) parent.removeView(hfcWeb);
+        hfcWeb.setBackground(null);
+        android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+        frame.setBackground(roundRect(Color.parseColor("#f7f7f7"),dp(14),c.border));
+        frame.setClipToOutline(true); frame.setPadding(dp(1),dp(1),dp(1),dp(1));
+        frame.addView(hfcWeb,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-1); lp.bottomMargin=dp(8);
+        frame.setLayoutParams(lp);
+        return frame;
     }
     private void refreshCurrentTab() {
         if(busy) {
@@ -1555,15 +1640,16 @@ public class MainActivity extends Activity {
         finally {for(Future<String> j:jobs)if(!j.isDone())j.cancel(true);}
         return s+"\nEncontrados: "+found+"\nOutros dispositivos podem estar silenciosos ou isolados. MAC, fabricante e meio físico não disponíveis nesta sondagem.";
     }
-    private void pick(boolean qr) {
-        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.setType("image/*");intent.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(intent,qr?PICK_QR:PICK_TEXT);
+    private void pick(int mode) {
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.setType("image/*");intent.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(intent,mode==MODE_QR?PICK_QR:mode==MODE_LABEL?PICK_LABEL:PICK_TEXT);
     }
-    private void capture(boolean qr) {
+    private void capture(int mode) {
         try {
             deletePhoto();
             File dir=new File(getCacheDir(),"captures"); if(!dir.exists()&&!dir.mkdirs())throw new IOException("Cache indisponível");
             File file=File.createTempFile("photo-",".jpg",dir); photoPath=file.getAbsolutePath();
-            photo=FileProvider.getUriForFile(this,getPackageName()+".files",file);photoQr=qr;
+            photo=FileProvider.getUriForFile(this,getPackageName()+".files",file);photoMode=mode;
             Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);i.putExtra(MediaStore.EXTRA_OUTPUT,photo);i.setClipData(ClipData.newRawUri("Foto",photo));
             i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivityForResult(i,PHOTO);
         } catch(Exception e) {deletePhoto(); display("Câmera indisponível: "+e.getMessage());}
@@ -1573,16 +1659,24 @@ public class MainActivity extends Activity {
         if(request==SAVE_WIFI) {
             if(status!=RESULT_OK||data==null) {display("Adição da rede cancelada ou sem resultado. Confira em Ajustes Wi-Fi.");return;}
             ArrayList<Integer> codes=data.getIntegerArrayListExtra(Settings.EXTRA_WIFI_NETWORK_RESULT_LIST);
-            display("Resultado do Android ao salvar Wi-Fi: "+codes+"\n0 = salvo; 1 = falhou; 2 = já existe. Confirme a associação na aba Wi-Fi.");return;
+            int code=codes==null||codes.isEmpty()?-1:codes.get(0);
+            if(code==Settings.ADD_WIFI_RESULT_SUCCESS||code==Settings.ADD_WIFI_RESULT_ALREADY_EXISTS) {
+                // O Android salva a rede mas não troca sozinho se a atual estiver boa: abre o painel para o técnico tocar nela.
+                display((code==Settings.ADD_WIFI_RESULT_SUCCESS?"Rede salva.":"Rede já estava salva.")+(pendingSsid==null?"":" Toque em "+pendingSsid+" no painel de Wi-Fi para conectar."));
+                try { startActivity(new Intent(Settings.Panel.ACTION_WIFI)); } catch(ActivityNotFoundException e) { startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)); }
+            } else display("O Android não salvou a rede (código "+codes+"). Confira a senha ou conecte pelos Ajustes de Wi-Fi.");
+            pendingSsid=null;
+            return;
         }
         if(request==PHOTO) {
-            if(status==RESULT_OK&&photo!=null) readPhoto(photo,photoQr,true); else deletePhoto();
+            if(status==RESULT_OK&&photo!=null) readPhoto(photo,photoMode,true); else deletePhoto();
             return;
         }
         if(status!=RESULT_OK)return;
-        if((request==PICK_TEXT||request==PICK_QR)&&data!=null&&data.getData()!=null)readPhoto(data.getData(),request==PICK_QR,false);
+        if((request==PICK_TEXT||request==PICK_QR||request==PICK_LABEL)&&data!=null&&data.getData()!=null)
+            readPhoto(data.getData(),request==PICK_QR?MODE_QR:request==PICK_LABEL?MODE_LABEL:MODE_TEXT,false);
     }
-    private void readPhoto(Uri uri,boolean qr,boolean temporary) {
+    private void readPhoto(Uri uri,int mode,boolean temporary) {
         final String tempPath=temporary?photoPath:null;
         if(temporary) { photo=null; photoPath=null; }
         if(result!=null) { result.setVisibility(View.VISIBLE); result.setText("Processando imagem…"); }
@@ -1590,7 +1684,37 @@ public class MainActivity extends Activity {
         images.execute(()-> {
             try {
                 InputImage image=InputImage.fromFilePath(this,uri);
-                if(qr) {
+                if(mode==MODE_LABEL) {
+                    // Texto e QR na mesma foto: o QR (quando é de Wi-Fi) é exato e prevalece sobre o OCR.
+                    var recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+                    var scanner=BarcodeScanning.getClient();
+                    var textTask=recognizer.process(image);
+                    var qrTask=scanner.process(image);
+                    com.google.android.gms.tasks.Tasks.whenAllComplete(textTask,qrTask).addOnCompleteListener(all->{
+                        recognizer.close(); scanner.close(); deleteQuietly(tempPath);
+                        if(isDestroyed()) return;
+                        List<RouterLabel.Line> lines=new ArrayList<>();
+                        if(textTask.isSuccessful()) for(var block:textTask.getResult().getTextBlocks()) for(var line:block.getLines()) {
+                            android.graphics.Rect b=line.getBoundingBox();
+                            if(b!=null) lines.add(new RouterLabel.Line(line.getText(),b.left,b.top,b.right,b.bottom));
+                        }
+                        RouterLabel label=RouterLabel.parse(lines);
+                        if(qrTask.isSuccessful()) for(Barcode code:qrTask.getResult()) {
+                            Barcode.WiFi w=code.getWifi(); if(w==null) continue;
+                            if(w.getSsid()!=null&&!w.getSsid().isEmpty()) label.ssid=w.getSsid();
+                            if(w.getPassword()!=null&&!w.getPassword().isEmpty()) label.wifiPassword=w.getPassword();
+                            label.wifiFromQr=true; break;
+                        }
+                        if(label.isEmpty()) {
+                            display(textTask.isSuccessful()?"Nenhum dado de roteador reconhecido. Aproxime a câmera da etiqueta, com boa luz e sem reflexo."
+                                :"Falha no OCR: "+(textTask.getException()==null?"desconhecida":textTask.getException().getMessage()));
+                            return;
+                        }
+                        StringBuilder raw=new StringBuilder();
+                        for(RouterLabel.Line l:lines) raw.append(l.text).append('\n');
+                        offerRouter(label,raw.toString().trim());
+                    });
+                } else if(mode==MODE_QR) {
                     var scanner=BarcodeScanning.getClient();
                     scanner.process(image).addOnSuccessListener(codes->{
                         if(isDestroyed()) return;
@@ -1621,7 +1745,319 @@ public class MainActivity extends Activity {
                 } catch(Exception e){display("Não foi possível adicionar Wi-Fi: "+e.getClass().getSimpleName());}
             }).show();
     }
+    // ---------- Etiqueta do roteador: conectar ao Wi-Fi ou abrir a configuração ----------
+
+    /** Dados da etiqueta em uso na página do roteador (somente em memória; nunca vão para o relatório). */
+    private RouterLabel routerTarget;
+    private android.webkit.WebView routerWeb;
+    private TextView routerStatus;
+    private boolean routerBound;
+    private Button routerUseCurrent;
+    /** Rede enviada ao Android para salvar; usada na mensagem depois do resultado. */
+    private String pendingSsid;
+    private int routerFillTry;
+
+    /** Mostra o que foi lido, em campos editáveis (o OCR pode trocar 0/O e l/I), e pergunta o que fazer. */
+    private void offerRouter(RouterLabel label,String rawText) {
+        // Já conectado ao Wi-Fi da etiqueta: o gateway é o IP real do roteador (o OCR às vezes troca 0 por 9).
+        String gateway=currentGateway();
+        boolean onLabelNetwork=!label.ssid.isEmpty()&&label.ssid.equalsIgnoreCase(connectedSsid());
+        if(!gateway.isEmpty()&&(label.ip.isEmpty()||onLabelNetwork)) label.ip=gateway;
+        LinearLayout form=new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL); form.setPadding(dp(20),dp(4),dp(20),0);
+        EditText ssid=dialogField(form,"Rede Wi-Fi",label.ssid,false);
+        EditText wifiPass=dialogField(form,"Senha Wi-Fi",label.wifiPassword,true);
+        EditText ip=dialogField(form,"IP da página de configuração",label.ip,false);
+        EditText user=dialogField(form,"Usuário de acesso",label.user,false);
+        EditText adminPass=dialogField(form,"Senha de acesso",label.adminPassword,true);
+        TextView hint=new TextView(this); hint.setTextSize(12); hint.setPadding(0,dp(10),0,0);
+        hint.setText((label.wifiFromQr?"Rede e senha Wi-Fi lidas do QR Code. ":"")
+            +"Confira os campos: na leitura da foto, 0/O e 1/l/I podem se confundir. Os dados não são salvos nem vão para o relatório.");
+        form.addView(hint);
+        // Ações dentro da caixa (não nos botões do AlertDialog): em tela estreita o Android empilha os botões
+        // e o terceiro some abaixo da tela. Aqui eles rolam junto com os campos.
+        // Ordem do trabalho em campo: primeiro conecta ao Wi-Fi, depois acessa as configurações.
+        Button connect=new Button(this); connect.setText("Conectar ao Wi-Fi"); styleButton(connect,true);
+        Button configure=new Button(this); configure.setText("Acessar configurações"); styleButton(configure,false);
+        LinearLayout.LayoutParams first=new LinearLayout.LayoutParams(-1,-2); first.topMargin=dp(14);
+        LinearLayout.LayoutParams second=new LinearLayout.LayoutParams(-1,-2); second.topMargin=dp(8);
+        form.addView(connect,first); form.addView(configure,second);
+        // Texto bruto da foto (recolhido): se um campo vier vazio ou errado, o técnico acha e copia o valor daqui.
+        TextView rawTitle=new TextView(this); rawTitle.setText("▸ Ver texto lido da etiqueta"); rawTitle.setTextSize(13); rawTitle.setPadding(0,dp(14),0,dp(6));
+        TextView raw=new TextView(this); raw.setText(rawText); raw.setTextSize(12); raw.setTypeface(android.graphics.Typeface.MONOSPACE); raw.setTextIsSelectable(true);
+        raw.setVisibility(View.GONE);
+        rawTitle.setOnClickListener(v->{ boolean open=raw.getVisibility()!=View.VISIBLE; raw.setVisibility(open?View.VISIBLE:View.GONE); rawTitle.setText((open?"▾ Ocultar":"▸ Ver")+" texto lido da etiqueta"); });
+        form.addView(rawTitle); form.addView(raw);
+        ScrollView scroll=new ScrollView(this); scroll.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Etiqueta do roteador").setView(scroll)
+            .setNegativeButton("Cancelar",null).create();
+        // Validam antes de fechar a caixa, para o técnico corrigir o campo sem perder o resto.
+        connect.setOnClickListener(v->{
+            String error=connectWifi(ssid.getText().toString().trim(),wifiPass.getText().toString());
+            if(error!=null) Toast.makeText(this,error,Toast.LENGTH_LONG).show(); else dialog.dismiss();
+        });
+        configure.setOnClickListener(v->{
+            String address=RouterLabel.cleanIp(ip.getText().toString());
+            if(address.isEmpty()) { Toast.makeText(this,"Informe o IP da página de configuração (ex.: 192.168.0.1).",Toast.LENGTH_LONG).show(); return; }
+            RouterLabel target=new RouterLabel();
+            target.ssid=ssid.getText().toString().trim(); target.wifiPassword=wifiPass.getText().toString();
+            target.ip=address; target.user=user.getText().toString().trim(); target.adminPassword=adminPass.getText().toString();
+            dialog.dismiss(); openRouter(target);
+        });
+        dialog.show();
+        display("Etiqueta lida: rede "+(label.ssid.isEmpty()?"não encontrada":label.ssid)+" • IP "+(label.ip.isEmpty()?"não encontrado":label.ip)
+            +(label.user.isEmpty()?"":" • usuário "+label.user)+"\nSenhas omitidas no relatório.");
+    }
+    private EditText dialogField(LinearLayout form,String label,String value,boolean secret) {
+        TextView title=new TextView(this); title.setText(label); title.setTextSize(12); title.setPadding(0,dp(10),0,0);
+        EditText field=new EditText(this); field.setSingleLine(true); field.setText(value); field.setTextSize(16);
+        // Senha visível de propósito: o técnico precisa comparar com a etiqueta.
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(secret?android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD:android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        form.addView(title); form.addView(field); return field;
+    }
+    /** Pede ao Android para salvar a rede (o sistema mostra a confirmação). Retorna mensagem de erro ou null. */
+    private String connectWifi(String ssid,String password) {
+        if(ssid.isEmpty()) return "Informe o nome da rede Wi-Fi.";
+        if(!password.isEmpty()&&(password.length()<8||password.length()>63)) return "A senha Wi-Fi precisa ter de 8 a 63 caracteres. Confira com a etiqueta.";
+        try {
+            WifiNetworkSuggestion.Builder builder=new WifiNetworkSuggestion.Builder().setSsid(ssid);
+            if(!password.isEmpty()) builder.setWpa2Passphrase(password);
+            ArrayList<WifiNetworkSuggestion> suggestions=new ArrayList<>(); suggestions.add(builder.build());
+            Intent intent=new Intent(Settings.ACTION_WIFI_ADD_NETWORKS); intent.putParcelableArrayListExtra(Settings.EXTRA_WIFI_NETWORK_LIST,suggestions);
+            pendingSsid=ssid;
+            startActivityForResult(intent,SAVE_WIFI);
+            return null;
+        } catch(Exception e) { return "Não foi possível adicionar a rede: "+e.getClass().getSimpleName(); }
+    }
+    private Network wifiNetwork() {
+        for(Network n:cm.getAllNetworks()) {
+            NetworkCapabilities caps=cm.getNetworkCapabilities(n);
+            if(caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return n;
+        }
+        return null;
+    }
+    private String currentGateway() {
+        Network n=wifiNetwork(); LinkProperties lp=n==null?null:cm.getLinkProperties(n);
+        if(lp!=null) for(RouteInfo route:lp.getRoutes())
+            if(route.isDefaultRoute()&&route.getGateway() instanceof Inet4Address) return route.getGateway().getHostAddress();
+        return "";
+    }
+    private String connectedSsid() {
+        WifiInfo info=wm==null?null:wm.getConnectionInfo();
+        String s=info==null?null:info.getSSID();
+        return s==null||s.equals("<unknown ssid>")?"":s.replace("\"","");
+    }
+    /** Rede usada pela página do roteador e conexão temporária pedida ao Android (quando o aparelho está em outra rede). */
+    private Network routerNetwork;
+    private ConnectivityManager.NetworkCallback routerCallback;
+    private boolean routerLoaded, routerOnLabelNetwork;
+    /** Rede em que o aparelho estava antes da conexão temporária (para avisar se ele não voltar sozinho). */
+    private String routerPreviousSsid="";
+
+    private void openRouter(RouterLabel target) {
+        if(routerWeb!=null) { routerWeb.destroy(); routerWeb=null; }
+        releaseRouterNetwork();
+        routerTarget=target; routerLoaded=false; routerNetwork=null;
+        boolean onLabel=!target.ssid.isEmpty()&&target.ssid.equalsIgnoreCase(connectedSsid());
+        if(onLabel||target.ssid.isEmpty()||target.wifiPassword.isEmpty()) {
+            routerNetwork=wifiNetwork(); routerOnLabelNetwork=onLabel;
+        } else { routerPreviousSsid=connectedSsid(); requestLabelNetwork(target); }
+        show(7);
+    }
+    /**
+     * Conecta só o app à rede da etiqueta (WifiNetworkSpecifier): o Android pede confirmação e,
+     * ao sair da tela, o aparelho volta para a rede anterior. Evita abrir a página de outro roteador
+     * com o mesmo IP (192.168.0.1 é comum a vários modelos).
+     */
+    private void requestLabelNetwork(RouterLabel target) {
+        try {
+            WifiNetworkSpecifier.Builder spec=new WifiNetworkSpecifier.Builder().setSsid(target.ssid);
+            if(target.wifiPassword.length()>=8) spec.setWpa2Passphrase(target.wifiPassword);
+            NetworkRequest request=new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(spec.build()).build();
+            routerCallback=new ConnectivityManager.NetworkCallback() {
+                @Override public void onLinkPropertiesChanged(Network network,LinkProperties lp) {
+                    runOnUiThread(()->{
+                        if(routerTarget==null||gatewayOf(network).isEmpty()) return; // espera o DHCP
+                        if(routerLoaded) {
+                            // O Android pode recriar a rede durante a conexão: acompanha a nova sem recarregar a página.
+                            if(!network.equals(routerNetwork)) { routerNetwork=network; routerBound=cm.bindProcessToNetwork(network); }
+                            return;
+                        }
+                        routerNetwork=network; routerOnLabelNetwork=true;
+                        loadRouter();
+                    });
+                }
+                @Override public void onUnavailable() {
+                    runOnUiThread(()->{
+                        if(routerStatus==null) return;
+                        routerStatus.setText("A rede "+target.ssid+" não foi encontrada ou a conexão foi recusada. Se o Wi-Fi do roteador foi renomeado, conecte-se a ele e toque em Usar rede atual.");
+                        if(routerUseCurrent!=null) routerUseCurrent.setVisibility(View.VISIBLE);
+                    });
+                }
+                @Override public void onLost(Network network) {
+                    // Só avisa se nenhuma rede nova substituir a perdida em alguns segundos.
+                    handler.postDelayed(()->{
+                        if(routerStatus==null||!network.equals(routerNetwork)) return;
+                        // O Android às vezes recria a rede ao conectar: se ainda estamos no Wi-Fi da etiqueta, só acompanha a nova.
+                        Network current=wifiNetwork();
+                        if(current!=null&&target.ssid.equalsIgnoreCase(connectedSsid())) { routerNetwork=current; routerBound=cm.bindProcessToNetwork(current); return; }
+                        routerStatus.setText("Conexão com "+target.ssid+" perdida. Toque em Recarregar ou volte e tente de novo.");
+                    },4000);
+                }
+            };
+            cm.requestNetwork(request,routerCallback,120000);
+        } catch(Exception e) {
+            routerCallback=null;
+            Toast.makeText(this,"Não foi possível pedir a conexão com "+target.ssid+": "+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();
+        }
+    }
+    private String gatewayOf(Network network) {
+        LinkProperties lp=network==null?null:cm.getLinkProperties(network);
+        if(lp!=null) for(RouteInfo route:lp.getRoutes())
+            if(route.isDefaultRoute()&&route.getGateway() instanceof Inet4Address) return route.getGateway().getHostAddress();
+        return "";
+    }
+    /** Prende o app à rede do roteador, confere o IP com o gateway e abre a página. */
+    private void loadRouter() {
+        if(routerWeb==null||routerTarget==null||routerNetwork==null||routerLoaded) return;
+        routerLoaded=true;
+        if(routerUseCurrent!=null) routerUseCurrent.setVisibility(View.GONE);
+        routerBound=cm.bindProcessToNetwork(routerNetwork);
+        String gateway=gatewayOf(routerNetwork), note="";
+        if(routerOnLabelNetwork&&!gateway.isEmpty()&&!gateway.equals(routerTarget.ip)) {
+            note=" • IP corrigido pelo gateway da rede (a etiqueta foi lida como "+routerTarget.ip+")";
+            routerTarget.ip=gateway;
+        }
+        String ssid=connectedSsid();
+        if(routerOnLabelNetwork&&!routerTarget.ssid.isEmpty()) ssid=routerTarget.ssid;
+        routerStatus.setText("Abrindo http://"+routerTarget.ip+" pela rede "+(ssid.isEmpty()?"Wi-Fi":ssid)+note
+            +(!routerOnLabelNetwork&&!routerTarget.ssid.isEmpty()&&!ssid.equalsIgnoreCase(routerTarget.ssid)?" • atenção: a etiqueta é da rede "+routerTarget.ssid:""));
+        routerWeb.loadUrl("http://"+routerTarget.ip+"/");
+    }
+    private void releaseRouterNetwork() {
+        if(routerBound) { cm.bindProcessToNetwork(null); routerBound=false; }
+        if(routerCallback!=null) { try { cm.unregisterNetworkCallback(routerCallback); } catch(Exception ignored) { } routerCallback=null; }
+        routerNetwork=null;
+    }
+    private View routerPage() {
+        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        routerStatus=text("",12); routerStatus.setTextColor(c.textSecondary); routerStatus.setPadding(0,0,0,dp(6));
+        box.addView(routerStatus);
+        LinearLayout actions=new LinearLayout(this);
+        Button fill=new Button(this); fill.setText("Preencher login"); styleButton(fill,true); fill.setOnClickListener(v->{routerFillTry=0; tryFillLogin(true);});
+        Button reload=new Button(this); reload.setText("Recarregar"); styleButton(reload,false); reload.setOnClickListener(v->{ if(routerWeb!=null) routerWeb.reload(); });
+        LinearLayout.LayoutParams half=new LinearLayout.LayoutParams(0,-2,1); half.rightMargin=dp(8);
+        actions.addView(fill,half); actions.addView(reload,new LinearLayout.LayoutParams(0,-2,1));
+        // Rede da etiqueta não encontrada (ex.: Wi-Fi renomeado): abrir pela rede em que o aparelho já está.
+        routerUseCurrent=new Button(this); routerUseCurrent.setText("Usar rede atual"); styleButton(routerUseCurrent,false);
+        // Visível enquanto espera a rede da etiqueta: o técnico pode pular a busca a qualquer momento.
+        routerUseCurrent.setVisibility(routerCallback!=null&&!routerLoaded?View.VISIBLE:View.GONE);
+        routerUseCurrent.setOnClickListener(v->{
+            releaseRouterNetwork();
+            routerNetwork=wifiNetwork(); routerOnLabelNetwork=false; routerLoaded=false;
+            if(routerNetwork==null) { routerStatus.setText("Nenhum Wi-Fi conectado."); return; }
+            v.setVisibility(View.GONE); loadRouter();
+        });
+        LinearLayout.LayoutParams useLp=new LinearLayout.LayoutParams(0,-2,1); useLp.leftMargin=dp(8);
+        actions.addView(routerUseCurrent,useLp);
+        box.addView(actions);
+        if(routerCallback!=null&&routerNetwork==null) routerStatus.setText("Conectando à rede "+routerTarget.ssid+"… confirme no aviso do Android. Ao sair desta tela o aparelho volta para a rede anterior. Se o Wi-Fi foi renomeado, toque em Usar rede atual.");
+        else if(routerNetwork==null) routerStatus.setText("Sem Wi-Fi conectado. Conecte à rede do roteador para abrir a página "+routerTarget.ip+".");
+        if(routerWeb==null) {
+            routerWeb=new android.webkit.WebView(this);
+            android.webkit.WebSettings s=routerWeb.getSettings();
+            s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setUseWideViewPort(true); s.setLoadWithOverviewMode(true);
+            s.setBuiltInZoomControls(true); s.setDisplayZoomControls(false); s.setSaveFormData(false);
+            // Interfaces de roteador (ex.: ZTE /2.0/gui) quebram com a identificação de WebView ("; wv"): apresenta-se como o Chrome.
+            s.setUserAgentString(s.getUserAgentString().replace("; wv","").replaceAll("Version/[\\d.]+ ",""));
+            android.webkit.CookieManager.getInstance().setAcceptCookie(true);
+            routerWeb.setWebViewClient(new android.webkit.WebViewClient() {
+                @Override public void onPageFinished(android.webkit.WebView view,String url) { routerFillTry=0; tryFillLogin(false); }
+                @Override public void onReceivedSslError(android.webkit.WebView view,android.webkit.SslErrorHandler handler,android.net.http.SslError error) {
+                    // Roteadores usam certificado próprio; só aceitamos com confirmação e apenas para o IP da etiqueta.
+                    if(!isRouterUrl(error.getUrl())) { handler.cancel(); return; }
+                    new AlertDialog.Builder(MainActivity.this).setTitle("Certificado do roteador")
+                        .setMessage("A página "+routerTarget.ip+" usa um certificado não verificado, comum em roteadores. Continuar?")
+                        .setPositiveButton("Continuar",(d,w)->handler.proceed()).setNegativeButton("Cancelar",(d,w)->handler.cancel())
+                        .setOnCancelListener(d->handler.cancel()).show();
+                }
+                @Override public void onReceivedError(android.webkit.WebView view,android.webkit.WebResourceRequest request,android.webkit.WebResourceError error) {
+                    if(request.isForMainFrame()&&routerStatus!=null) routerStatus.setText("Não foi possível abrir "+routerTarget.ip+": "+error.getDescription()
+                        +". Confira se o aparelho está conectado ao Wi-Fi do roteador e se o IP está correto.");
+                }
+            });
+        } else if(routerWeb.getParent() instanceof android.view.ViewGroup parent) parent.removeView(routerWeb);
+        handler.post(this::loadRouter); // já com rede: carrega; senão espera o callback da conexão
+        android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+        frame.setBackground(roundRect(Color.WHITE,dp(14),c.border)); frame.setClipToOutline(true); frame.setPadding(dp(1),dp(1),dp(1),dp(1));
+        frame.addView(routerWeb,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,0,1); lp.topMargin=dp(8); lp.bottomMargin=dp(8);
+        box.addView(frame,lp);
+        return box;
+    }
+    private boolean isRouterUrl(String url) {
+        if(routerTarget==null||url==null) return false;
+        String host=Uri.parse(url).getHost();
+        return routerTarget.ip.equals(host);
+    }
+    /** Preenche usuário e senha no formulário de login do roteador (inclusive dentro de frames). Não envia o formulário. */
+    private void tryFillLogin(boolean manual) {
+        if(routerWeb==null||routerTarget==null||isDestroyed()) return;
+        if(!isRouterUrl(routerWeb.getUrl())) { if(manual) Toast.makeText(this,"Esta página não é do roteador "+routerTarget.ip+"; login não preenchido.",Toast.LENGTH_LONG).show(); return; }
+        if(routerTarget.adminPassword.isEmpty()&&routerTarget.user.isEmpty()) { if(manual) Toast.makeText(this,"A etiqueta não tem usuário e senha de acesso.",Toast.LENGTH_LONG).show(); return; }
+        String js="(function(u,p){"
+            +"function vis(e){return !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)}"
+            +"function set(e,v){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(e,v);"
+            +"['input','change','keyup','blur'].forEach(function(t){e.dispatchEvent(new Event(t,{bubbles:true}))})}"
+            +"function fill(doc){if(!doc)return '';"
+            +"var pw=[].slice.call(doc.querySelectorAll('input[type=password]')).filter(vis)[0];"
+            +"if(pw){var user=null;var ins=[].slice.call(doc.querySelectorAll('input')).filter(function(e){"
+            +"return vis(e)&&/^(text|email|tel)?$/i.test(e.getAttribute('type')||'')&&!e.disabled});"
+            +"ins.forEach(function(e){if(e.compareDocumentPosition(pw)&Node.DOCUMENT_POSITION_FOLLOWING)user=e});"
+            +"var sel=null;[].slice.call(doc.querySelectorAll('select')).forEach(function(s){if(vis(s)&&(s.compareDocumentPosition(pw)&Node.DOCUMENT_POSITION_FOLLOWING))sel=s});"
+            +"if(u&&user&&!user.readOnly)set(user,u);"
+            +"else if(u&&sel){[].slice.call(sel.options).forEach(function(o,i){if((o.value||o.text).toUpperCase()==u.toUpperCase())sel.selectedIndex=i});sel.dispatchEvent(new Event('change',{bubbles:true}))}"
+            +"if(p)set(pw,p);pw.focus();return 'ok'}"
+            +"var fr=doc.querySelectorAll('iframe,frame');for(var i=0;i<fr.length;i++){try{var r=fill(fr[i].contentDocument);if(r)return r}catch(e){}}"
+            +"return ''}"
+            +"return fill(document)})("+JSONObject.quote(routerTarget.user)+","+JSONObject.quote(routerTarget.adminPassword)+")";
+        routerWeb.evaluateJavascript(js,value->{
+            if(isDestroyed()||routerStatus==null) return;
+            if("\"ok\"".equals(value)) {
+                routerStatus.setText("Login preenchido em "+routerTarget.ip+(routerTarget.user.isEmpty()?"":" (usuário "+routerTarget.user+")")+". Confira e toque em Entrar na página.");
+            } else if(routerFillTry++<12) {
+                // Páginas de login montadas por script demoram a mostrar o formulário.
+                handler.postDelayed(()->tryFillLogin(manual),700);
+            } else if(routerFillTry==13) {
+                routerStatus.setText(manual?"Campo de senha não encontrado nesta página. Se já estiver logado, siga normalmente."
+                    :"Página "+routerTarget.ip+" aberta. Se o formulário de login aparecer depois, toque em Preencher login.");
+            }
+        });
+    }
+    private void leaveRouter() {
+        String labelSsid=routerTarget==null?"":routerTarget.ssid, previous=routerPreviousSsid;
+        releaseRouterNetwork();
+        if(routerWeb!=null) { routerWeb.stopLoading(); routerWeb.destroy(); routerWeb=null; }
+        routerTarget=null; routerStatus=null; routerPreviousSsid="";
+        // Se o aparelho trocou de antena (2,4↔5 GHz) durante a conexão temporária, o Android a mantém como conexão
+        // comum e não volta sozinho para a rede anterior: avisa e oferece o painel de Wi-Fi.
+        if(!labelSsid.isEmpty()&&!previous.isEmpty()&&!previous.equalsIgnoreCase(labelSsid)) handler.postDelayed(()->{
+            if(isDestroyed()||!labelSsid.equalsIgnoreCase(connectedSsid())) return;
+            new AlertDialog.Builder(this).setTitle("Ainda conectado a "+labelSsid)
+                .setMessage("O aparelho continuou na rede do roteador. Antes ele estava em "+previous+". Quer escolher a rede no painel de Wi-Fi?")
+                .setPositiveButton("Abrir Wi-Fi",(d,w)->{ try { startActivity(new Intent(Settings.Panel.ACTION_WIFI)); } catch(ActivityNotFoundException e) { startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)); } })
+                .setNegativeButton("Ficar nesta rede",null).show();
+        },3000);
+    }
+    @Override public void onBackPressed() {
+        if(tab==7) {
+            if(routerWeb!=null&&routerWeb.canGoBack()) routerWeb.goBack(); else show(4);
+            return;
+        }
+        super.onBackPressed();
+    }
     @Override protected void onDestroy() {
+        releaseRouterNetwork();
         stopBonjourScan();clearScan();handler.removeCallbacksAndMessages(null);worker.shutdownNow();scanWorker.shutdownNow();images.shutdownNow();probes.shutdownNow();vendorWorker.shutdownNow();
         for(java.lang.Process p:processes)p.destroyForcibly();super.onDestroy();
     }
