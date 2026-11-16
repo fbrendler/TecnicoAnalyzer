@@ -43,11 +43,9 @@ public class MainActivity extends Activity {
     private ConnectivityManager cm;
     private WifiManager wm;
     private LinearLayout page, body, deviceList;
-    // Band steering: painel comparativo 2,4/5/6 GHz do mesmo SSID e histórico de trocas.
-    private LinearLayout bandSteeringBody;
-    private Runnable bandTicker;
-    private final java.util.ArrayDeque<String> bandChanges=new java.util.ArrayDeque<>();
-    private String lastBandKey;
+    // Band steering: resumo na aba Wi-Fi; o diagnóstico completo é a tela em Testes.
+    private TextView bandSteeringSummary;
+    private Runnable bandSummaryTicker;
     private TextView result, publicIpv4Value, publicIpv6Value, deviceCount;
     private androidx.swiperefreshlayout.widget.SwipeRefreshLayout pullRefresh;
     private boolean deviceScanRunning=false;
@@ -191,7 +189,16 @@ public class MainActivity extends Activity {
         String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute, portas TCP/UDP e tráfego","Dispositivos na rede local","Etiqueta do roteador, QR Code Wi-Fi e texto","Versão, novidades e privacidade","RG6 / RG11 · Divisores · DCs","Página de acesso com login da etiqueta","Brasil Banda Larga · medidor oficial (EAQ/Anatel)","Medições de Wi-Fi em cada ponto do imóvel"};
         TextView title=text(titles[index],26); title.setTypeface(null,android.graphics.Typeface.BOLD); title.setPadding(0,dp(8),0,0);
         TextView subtitle=text(subtitles[index],13); subtitle.setTextColor(c.textSecondary); subtitle.setPadding(0,0,0,dp(8));
-        page.addView(title); page.addView(subtitle);
+        if(index==0||index==1) {
+            // Atalho compacto alinhado ao título (Início e Wi-Fi), sem empurrar o subtítulo.
+            LinearLayout titleRow=new LinearLayout(this); titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            titleRow.addView(compactButton("Ajustes de Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS))));
+            page.addView(titleRow);
+        } else {
+            page.addView(title);
+        }
+        page.addView(subtitle);
     }
     private void addBottomNav(int index) {
         View line=new View(this); line.setBackgroundColor(c.divider);
@@ -407,6 +414,10 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.48",
+            "Band steering saiu da aba Wi-Fi: agora é uma tela em Testes, com 2,4/5 GHz lado a lado (canal, largura e BSSID), veredito colorido, teste guiado de caminhada com hora e níveis da troca, e atalho para os ajustes de Wi-Fi.\n"
+            + "Na aba Wi-Fi ficou só uma linha compacta (2,4 e 5 GHz do SSID conectado) que abre a tela ao toque.\n"
+            + "Atalho Ajustes de Wi-Fi no cabeçalho das abas Início e Wi-Fi; filtros de banda em uma linha só, com rolagem lateral quando não couberem."},
         {"0.47",
             "Speedtest CLI Android: Florianópolis passa a ter três servidores na lista — Claro Fibra - FLN (16338), Claro Móvel - FLN2 (21732) e PoP-SC/RNP (1201)."},
         {"0.46",
@@ -888,7 +899,7 @@ public class MainActivity extends Activity {
         for(int i=0;i<labels.length;i++) {
             final int band=i; int count=0;
             for(ScanResult network:wifiNetworks) if(i==0||bandOf(network.frequency)==i) count++;
-            TextView chip=text(labels[i]+" ("+count+")",14); chip.setGravity(Gravity.CENTER);
+            TextView chip=text(labels[i]+" ("+count+")",14); chip.setGravity(Gravity.CENTER); chip.setSingleLine(true);
             chip.setPadding(dp(10),dp(4),dp(10),dp(4));
             android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
             boolean chipSelected=i==selectedWifiBand;
@@ -900,137 +911,68 @@ public class MainActivity extends Activity {
             chip.setOnClickListener(v->{selectedWifiBand=band;show(1);});
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2); lp.setMargins(0,dp(4),dp(8),dp(8)); filters.addView(chip,lp);
         }
-        body.addView(filters);
+        HorizontalScrollView scroller=new HorizontalScrollView(this);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.addView(filters);
+        body.addView(scroller);
     }
-    // ---------- Band steering (mesmo SSID nas duas bandas) ----------
+    // ---------- Band steering (resumo; diagnóstico completo em Testes) ----------
 
-    private void addBandSteeringPanel() {
-        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14),dp(10),dp(14),dp(10));
-        card.setBackground(roundRect(c.surface,dp(14),c.border));
-        LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title=text("Band steering",16); title.setTypeface(null,android.graphics.Typeface.BOLD); title.setPadding(0,0,0,0);
-        TextView tag=text("mesmo SSID",11); tag.setTextColor(c.textMuted); tag.setPadding(0,0,0,0);
-        top.addView(title,new LinearLayout.LayoutParams(0,-2,1)); top.addView(tag);
-        card.addView(top);
-        TextView hint=text("Compara 2,4 GHz e 5 GHz do mesmo SSID: onde você está, o delta entre as bandas e se a rede deveria ter mudado.",11);
-        hint.setTextColor(c.textMuted); hint.setPadding(0,dp(2),0,dp(6)); card.addView(hint);
-        bandSteeringBody=new LinearLayout(this); bandSteeringBody.setOrientation(LinearLayout.VERTICAL);
-        card.addView(bandSteeringBody);
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(8); body.addView(card,lp);
-        refreshBandSteering();
-        if(bandTicker!=null) handler.removeCallbacks(bandTicker);
-        bandTicker=new Runnable(){ @Override public void run() {
+    private void addBandSteeringSummary() {
+        LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14),dp(12),dp(14),dp(12));
+        row.setBackground(roundRect(c.surface,dp(14),c.border));
+        TextView label=text("Band steering",14); label.setTypeface(null,android.graphics.Typeface.BOLD);
+        label.setTextColor(c.text); row.addView(label);
+        bandSteeringSummary=text("—",13); bandSteeringSummary.setTextColor(c.textSecondary);
+        LinearLayout.LayoutParams mid=new LinearLayout.LayoutParams(0,-2,1); mid.leftMargin=dp(10);
+        row.addView(bandSteeringSummary,mid);
+        TextView arrow=text("›",20); arrow.setTextColor(c.textMuted); row.addView(arrow);
+        row.setOnClickListener(v->startActivity(new Intent(this,BandSteeringActivity.class)));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(8); body.addView(row,lp);
+        refreshBandSteeringSummary();
+        if(bandSummaryTicker!=null) handler.removeCallbacks(bandSummaryTicker);
+        bandSummaryTicker=new Runnable(){ @Override public void run() {
             if(tab!=1||isDestroyed()) return;
-            refreshBandSteering();
-            handler.postDelayed(this,1500);
+            refreshBandSteeringSummary();
+            handler.postDelayed(this,2000);
         }};
-        handler.postDelayed(bandTicker,1500);
+        handler.postDelayed(bandSummaryTicker,2000);
     }
 
+    /** Linha compacta com as duas bandas do SSID conectado; tocar abre a tela de diagnóstico. */
     @SuppressWarnings("deprecation")
-    private void refreshBandSteering() {
-        if(bandSteeringBody==null||isDestroyed()) return;
+    private void refreshBandSteeringSummary() {
+        if(bandSteeringSummary==null||isDestroyed()) return;
         WifiInfo info=wm==null?null:wm.getConnectionInfo();
-        bandSteeringBody.removeAllViews();
         if(info==null||info.getFrequency()<=0||info.getBSSID()==null) {
-            TextView empty=text("Conecte ao Wi-Fi para comparar as bandas.",13); empty.setTextColor(c.textSecondary);
-            bandSteeringBody.addView(empty);
+            bandSteeringSummary.setText("conecte ao Wi-Fi");
+            bandSteeringSummary.setTextColor(c.textMuted);
             return;
         }
         String ssid=info.getSSID()==null?"":info.getSSID().replace("\"","");
+        BandSteering.Reading connected=new BandSteering.Reading(BandSteering.bandOf(info.getFrequency()),
+                info.getFrequency(),info.getRssi(),info.getBSSID(),0);
         String family=bssidFamily(info.getBSSID());
-        ScanResult r24=null, r5=null, r6=null;
+        java.util.List<BandSteering.Reading> readings=new java.util.ArrayList<>();
+        java.util.List<BandSteering.Reading> fallback=new java.util.ArrayList<>();
         for(ScanResult scan:wifiNetworks) {
             if(scan.SSID==null||!scan.SSID.equals(ssid)) continue;
+            BandSteering.Reading r=new BandSteering.Reading(BandSteering.bandOf(scan.frequency),
+                    scan.frequency,scan.level,scan.BSSID,scan.channelWidth);
             String scanFamily=bssidFamily(scan.BSSID);
-            if(family!=null&&scanFamily!=null&&!family.equals(scanFamily)) continue;
-            int band=bandOf(scan.frequency);
-            if(band==1&&r24==null) r24=scan;
-            else if(band==2&&r5==null) r5=scan;
-            else if(band==3&&r6==null) r6=scan;
+            if(family!=null&&scanFamily!=null&&family.equals(scanFamily)) readings.add(r);
+            else fallback.add(r);
         }
-        // Alguns roteadores usam bases de MAC diferentes por banda: completa pelo SSID.
-        for(ScanResult scan:wifiNetworks) {
-            if(scan.SSID==null||!scan.SSID.equals(ssid)) continue;
-            int band=bandOf(scan.frequency);
-            if(band==1&&r24==null) r24=scan;
-            else if(band==2&&r5==null) r5=scan;
-            else if(band==3&&r6==null) r6=scan;
+        for(BandSteering.Reading r:fallback) {
+            boolean present=false;
+            for(BandSteering.Reading x:readings) if(x.band==r.band) { present=true; break; }
+            if(!present) readings.add(r);
         }
-        int connectedBand=bandOf(info.getFrequency());
-        int connectedRssi=info.getRssi();
-        bandSteeringBody.addView(bandRow("2,4 GHz",r24,connectedBand==1,info));
-        bandSteeringBody.addView(bandRow("5 GHz",r5,connectedBand==2,info));
-        if(r6!=null||connectedBand==3) bandSteeringBody.addView(bandRow("6 GHz",r6,connectedBand==3,info));
-
-        String verdict;
-        int verdictColor=c.textSecondary;
-        if(r24!=null&&r5!=null) {
-            int diff=r24.level-r5.level; // positivo: 2,4 melhor
-            if(connectedBand==2&&r5.level<=-67&&diff>=8) {
-                verdict="Você está no 5 GHz em "+r5.level+" dBm e o 2,4 GHz está em "+r24.level+" dBm: a rede não está te movendo.";
-                verdictColor=c.warn;
-            } else if(connectedBand==2&&diff>=8) {
-                verdict="O 2,4 GHz está "+diff+" dB melhor; observe se a rede move você ao se afastar.";
-            } else if(connectedBand==1&&diff<=-8) {
-                verdict="Você está no 2,4 GHz e o 5 GHz está "+(-diff)+" dB melhor: aproxime-se do AP.";
-            } else {
-                verdict="Bandas equilibradas ("+Math.abs(diff)+" dB de diferença).";
-            }
-        } else if(r24!=null||r5!=null) {
-            verdict="Só uma banda visível para este SSID: sem comparação de steering.";
-        } else {
-            verdict="Aguardando a varredura para comparar as bandas.";
-        }
-        TextView verdictView=text(verdict,13); verdictView.setTextColor(verdictColor);
-        verdictView.setPadding(0,dp(6),0,0); bandSteeringBody.addView(verdictView);
-
-        String key=ssid+"|"+connectedBand+"|"+info.getBSSID();
-        if(!key.equals(lastBandKey)) {
-            if(lastBandKey!=null) {
-                String time=new java.text.SimpleDateFormat("HH:mm:ss",Locale.getDefault()).format(new Date());
-                bandChanges.addFirst(time+" · "+wifiBand(info.getFrequency())+" ("+connectedRssi+" dBm)");
-                while(bandChanges.size()>4) bandChanges.removeLast();
-            }
-            lastBandKey=key;
-        }
-        if(!bandChanges.isEmpty()) {
-            TextView logTitle=text("Trocas de banda nesta sessão",11);
-            logTitle.setTextColor(c.textMuted); logTitle.setPadding(0,dp(8),0,0); bandSteeringBody.addView(logTitle);
-            for(String line:bandChanges) {
-                TextView l=text(line,12); l.setTextColor(c.textSecondary); bandSteeringBody.addView(l);
-            }
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private View bandRow(String label, ScanResult scan, boolean connected, WifiInfo info) {
-        LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView name=text(label,13);
-        name.setTypeface(null,connected?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
-        name.setTextColor(connected?c.text:c.textSecondary);
-        row.addView(name,new LinearLayout.LayoutParams(dp(72),-2));
-        String detail;
-        int rssi;
-        if(scan!=null) {
-            detail="canal "+NetUtils.channel(scan.frequency)+" · "+NetUtils.width(scan.channelWidth);
-            rssi=scan.level;
-        } else if(connected) {
-            detail="canal "+channel(info.getFrequency());
-            rssi=info.getRssi();
-        } else {
-            detail="não visível";
-            rssi=Integer.MIN_VALUE;
-        }
-        TextView d=text(detail,12); d.setTextColor(c.textMuted); row.addView(d,new LinearLayout.LayoutParams(0,-2,1));
-        TextView value=text(rssi==Integer.MIN_VALUE?"—":rssi+" dBm",13);
-        value.setTextColor(rssi==Integer.MIN_VALUE?c.textMuted:signalColor(rssi));
-        row.addView(value);
-        if(connected) {
-            TextView mark=text(" • conectado",11); mark.setTextColor(c.link); row.addView(mark);
-        }
-        return row;
+        BandSteering.Comparison cmp=BandSteering.compare(readings,connected);
+        bandSteeringSummary.setText(cmp.summary);
+        bandSteeringSummary.setTextColor(cmp.severity==BandSteering.Severity.WARN?c.warn:
+                cmp.severity==BandSteering.Severity.GOOD?c.good:c.textSecondary);
     }
     private void addSpectrumPanel(WifiInfo connected) {
         int band=selectedWifiBand==0?bandOf(connected==null?0:connected.getFrequency()):selectedWifiBand;
@@ -1441,6 +1383,17 @@ public class MainActivity extends Activity {
         long mask=prefix==0?0:(0xffffffffL << (32-prefix)) & 0xffffffffL;
         return ((mask>>24)&255)+"."+((mask>>16)&255)+"."+((mask>>8)&255)+"."+(mask&255);
     }
+    /** Botão pequeno de atalho, para o cabeçalho das abas. */
+    private Button compactButton(String label,Runnable action) {
+        Button b=new Button(this); b.setText(label); b.setAllCaps(false);
+        b.setTextSize(11); b.setTextColor(c.textSecondary);
+        b.setStateListAnimator(null); b.setElevation(0);
+        b.setMinHeight(0); b.setMinimumHeight(0);
+        b.setPadding(dp(10),dp(6),dp(10),dp(6));
+        b.setBackground(pressable(c.surface,c.border,dp(10)));
+        b.setOnClickListener(v->{ try { action.run(); } catch(Exception e) { display("Erro: "+e.getMessage()); } });
+        return b;
+    }
     private Button button(String label, Runnable action) {
         Button b = new Button(this); b.setText(label); styleButton(b,false);
         b.setOnClickListener(v -> {
@@ -1548,22 +1501,15 @@ public class MainActivity extends Activity {
             section("IPv6");
             publicIpv6Value=infoGrid(v6).get(0);
 
-            // Atalhos lado a lado.
-            LinearLayout shortcuts=new LinearLayout(this);
-            Button wifiSettings=button("Ajustes de Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
-            Button about=button("Sobre o app",()->show(5));
-            body.removeView(wifiSettings); body.removeView(about);
-            LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1), right=new LinearLayout.LayoutParams(0,-2,1);
-            left.rightMargin=dp(4); right.leftMargin=dp(4);
-            shortcuts.addView(wifiSettings,left); shortcuts.addView(about,right);
-            LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-1,-2); slp.topMargin=dp(8); body.addView(shortcuts,slp);
+            // O atalho de Wi-Fi agora fica no cabeçalho (junto ao título).
+            button("Sobre o app",()->show(5));
         } else if(index==1) {
             loadWifiScanCache();
             WifiInfo connected=wm==null?null:wm.getConnectionInfo();
             if(wifiDetail) addWifiDetails(connected);
             else {
                 addWifiBandFilters();
-                addBandSteeringPanel();
+                addBandSteeringSummary();
                 addSpectrumPanel(connected);
                 addWifiScanList(connected);
             }
@@ -1580,6 +1526,7 @@ public class MainActivity extends Activity {
             speedRow.addView(bbl,b1); speedRow.addView(cli,b2); speedRow.addView(ookla,b3);
             LinearLayout.LayoutParams srl=new LinearLayout.LayoutParams(-1,-2); srl.topMargin=dp(8); body.addView(speedRow,srl);
             note("Teste de velocidade: Brasil Banda Larga (medidor oficial EAQ/Anatel) abre aqui dentro do app. Speedtest abre o app da Ookla; para medir contra a Claro, toque no servidor e busque \"Claro\". O botão Speedtest CLI Android mede aqui dentro, no servidor Claro da cidade escolhida.");
+            button("Band steering (2,4 × 5 GHz)",()->startActivity(new Intent(this,BandSteeringActivity.class)));
             addLatencyPanel();
             EditText host=input("IP ou domínio","1.1.1.1");
             // Campos lidos e validados na thread de UI; o job em segundo plano recebe só valores prontos.

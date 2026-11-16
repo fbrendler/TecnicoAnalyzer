@@ -1,0 +1,12 @@
+v0.48 — Band steering em tela própria
+
+- Nova tela Testes › Band steering: compara 2,4/5/6 GHz do mesmo SSID com canal, largura e BSSID,
+  marca a conectada, mostra o delta e um veredito com cor de severidade.
+- Teste guiado de caminhada: registra a troca de banda com horário e níveis; avisa quando não houve
+  troca e quando a rede deveria ter movido o cliente.
+- Atalho para os ajustes de Wi-Fi do Android.
+- Na aba Wi-Fi, o painel grande virou uma linha compacta ("2,4 -28 dBm · 5 -35 dBm (conectado no 5)")
+  que abre a tela ao toque.
+
+- Atalho "Ajustes de Wi-Fi" no cabeçalho das abas Início e Wi-Fi (saiu do rodapé do Início).
+- Filtros de banda (Todos/2,4/5/6 GHz) em uma linha só, com rolagem lateral no celular.
