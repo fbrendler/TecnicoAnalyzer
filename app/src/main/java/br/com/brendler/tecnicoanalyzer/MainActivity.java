@@ -190,8 +190,8 @@ public class MainActivity extends Activity {
         themeToggle.setOnClickListener(v->toggleTheme());
         header.addView(themeToggle);
         page.addView(header);
-        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre","Calculadora HFC","Configuração do roteador","Teste de velocidade","Sinal por cômodo","Menu de ferramentas"};
-        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute, portas TCP/UDP e tráfego","Dispositivos na rede local","Etiqueta do roteador, QR Code Wi-Fi e texto","Versão, novidades e privacidade","RG6 / RG11 · Divisores · DCs","Página de acesso com login da etiqueta","Brasil Banda Larga · medidor oficial (EAQ/Anatel)","Medições de Wi-Fi em cada ponto do imóvel","Escolha uma área para continuar"};
+        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre","Calculadora HFC","Configuração do roteador","Teste de velocidade","Sinal por cômodo","Menu de ferramentas","VoIP"};
+        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute, portas TCP/UDP e tráfego","Dispositivos na rede local","Etiqueta do roteador, QR Code Wi-Fi e texto","Versão, novidades e privacidade","RG6 / RG11 · Divisores · DCs","Página de acesso com login da etiqueta","Brasil Banda Larga · medidor oficial (EAQ/Anatel)","Medições de Wi-Fi em cada ponto do imóvel","Escolha uma área para continuar","Consulta de número · ABR Telecom"};
         TextView title=text(titles[index],26); title.setTypeface(null,android.graphics.Typeface.BOLD); title.setPadding(0,dp(8),0,0);
         TextView subtitle=text(subtitles[index],13); subtitle.setTextColor(c.textSecondary); subtitle.setPadding(0,0,0,dp(8));
         if(index==0||index==1) {
@@ -225,7 +225,8 @@ public class MainActivity extends Activity {
             {"↗","Testes","Ping, rota, portas e velocidade", "2"},
             {"⌕","Varredura","Dispositivos da rede local", "3"},
             {"▣","Câmera","Etiqueta, QR Code e texto", "4"},
-            {"＋","Calculadora HFC","Cabos, divisores e níveis", "6"}
+            {"＋","Calculadora HFC","Cabos, divisores e níveis", "6"},
+            {"\u260F\uFE0E","VoIP","Consulta de número · ABR Telecom", "11"}
         };
         int widthDp=getResources().getConfiguration().screenWidthDp;
         int columns=widthDp>=900?3:widthDp>=600?2:1;
@@ -463,6 +464,10 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.55",
+            "VoIP na parte de baixo do menu: atalho para a consulta pública de numeração da ABR Telecom "
+            +"(consultanumero.abrtelecom.com.br), que mostra a operadora atual do número e se ele foi portado. "
+            +"O site abre no navegador e recebe o número digitado lá — o app não envia dados."},
         {"0.54",
             "Informações: cartão \"Verifique o celular do cliente\" com QR code que abre tecnico-analyzer.pages.dev — o cliente aponta a câmera e vê a ficha do aparelho dele no navegador, sem instalar nada. O QR é gerado no próprio celular (funciona sem internet) e o link também pode ser compartilhado."},
         {"0.53",
@@ -856,6 +861,19 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(10);
         body.addView(card,lp);
     }
+    // ---------- VoIP: atalho para a consulta de número da ABR Telecom ----------
+
+    private static final String NUMBER_LOOKUP_URL="https://consultanumero.abrtelecom.com.br/";
+
+    /** Tela VoIP: só a ponte para a consulta pública de numeração/portabilidade da ABR Telecom. */
+    private void addVoipScreen() {
+        section("CONSULTA DE NÚMERO");
+        note("Abre a consulta pública da ABR Telecom no navegador: mostra a operadora atual do número e se ele foi portado. "
+            +"O site é externo e pede o número digitado lá — o app não envia nada sozinho.");
+        button("Abrir consulta de número · ABR Telecom",()->openExternal(NUMBER_LOOKUP_URL,null));
+        note(NUMBER_LOOKUP_URL);
+    }
+
     private void addWifiStandards() {
         LinearLayout card=new LinearLayout(this); card.setOrientation(1);
         card.setPadding(dp(12),dp(6),dp(12),dp(6));
@@ -1574,6 +1592,7 @@ public class MainActivity extends Activity {
         page.addView(pullRefresh,new LinearLayout.LayoutParams(-1,0,1));
         addBottomNav(index);
         setContentView(page);
+        if(index==11) { addVoipScreen(); return; }
         if(index==0) {
             addDeviceInfo();
             addClientCheckCard();
@@ -3154,6 +3173,7 @@ public class MainActivity extends Activity {
         },3000);
     }
     @Override public void onBackPressed() {
+        if(tab==11) { show(10); return; }
         if(tab==7) {
             if(routerWeb!=null&&routerWeb.canGoBack()) routerWeb.goBack(); else show(4);
             return;

@@ -1,0 +1,5 @@
+Técnico Analyzer 0.55 (versionCode 46)
+Novo cartão VoIP no fim do menu (parte inferior): atalho para a consulta pública de numeração/portabilidade da ABR Telecom.
+A tela VoIP tem um único botão — "Abrir consulta de número · ABR Telecom" — que abre https://consultanumero.abrtelecom.com.br/ no navegador, onde o técnico digita o número e vê a operadora atual e se houve portabilidade.
+O app não envia nada sozinho: o site é externo e a consulta é feita lá.
+Saiu o teste de qualidade de voz (ping/jitter/MOS) e o atalho de discador que existiam no rascunho desta versão.
