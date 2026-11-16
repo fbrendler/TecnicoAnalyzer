@@ -1,0 +1,5 @@
+Técnico Analyzer 0.52 (versionCode 43)
+Navegação renovada: o aplicativo inicia em um menu de ferramentas com cartões maiores para Informações, Wi-Fi, Testes, Varredura, Câmera e Calculadora HFC.
+A barra inferior compacta foi removida; as telas internas oferecem retorno ao menu pelo cabeçalho e pelo botão Voltar do Android.
+Em telas largas, o menu organiza os cartões em duas ou três colunas; em celulares, mantém uma coluna.
+Inclui Visual Trace e a correção do fechamento da aba Testes presentes nas versões 0.50 e 0.51.

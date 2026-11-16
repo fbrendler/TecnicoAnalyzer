@@ -1,0 +1,4 @@
+Técnico Analyzer 0.51 (versionCode 42)
+Correção na aba Testes: o botão Visual Trace não é mais inserido duas vezes na tela, evitando o fechamento por IllegalStateException.
+Visual Trace em IPv4/IPv6, até 30 saltos, cancelamento e exportação. Mapa aproximado opcional, desativado por padrão; consulta até 10 IPs públicos em ipwho.is e usa Leaflet/OpenStreetMap.
+Build de depuração compilado. A navegação foi reaberta no Poco X7 Pro sem repetir a exceção.

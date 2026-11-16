@@ -1,0 +1,6 @@
+Técnico Analyzer 0.50 (versionCode 41)
+Visual Trace na aba Testes: traceroute visual com uma sonda ICMP por salto e TTL crescente, IPv4/IPv6, até 30 saltos, cancelamento e exportação do relatório.
+O destino é resolvido pela rede ativa na família escolhida; não há fallback automático para a outra família.
+Saltos sem resposta aparecem como * e não são tratados como prova de falha. Alguns Androids ou redes podem bloquear ICMP ou não suportar TTL no ping.
+Mapa opcional e desativado por padrão. Quando ativado, consulta até 10 IPs públicos em ipwho.is e carrega Leaflet/OpenStreetMap. Geolocalização aproximada; linhas não representam o caminho físico.
+Build de depuração compilado com Gradle. Ainda requer validação de execução em aparelhos reais, especialmente IPv6 e suporte do binário ping.

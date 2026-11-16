@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+html,body,#map{height:100%;margin:0;background:#141416;color:#f1f2f4;font:13px sans-serif}
+#note{position:absolute;top:8px;left:48px;z-index:1000;background:#1e1f23;padding:6px 8px;border-radius:6px}
+</style>
+</head>
+<body>
+<div id="map"></div><div id="note">Carregando o mapa…</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+let map, points=[];
+function init(){
+  const note=document.getElementById('note');
+  if(!window.L){note.textContent='Mapa indisponível. Consulte a lista de saltos.';return}
+  map=L.map('map').setView([-14,-50],3);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    maxZoom:12,attribution:'© OpenStreetMap contributors'
+  }).addTo(map);
+  note.textContent='Localização aproximada dos saltos públicos';
+}
+function addPoint(p){
+  if(!map || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return;
+  const label=document.createElement('span');
+  label.textContent=p.label;
+  const point=[p.lat,p.lon];
+  L.circleMarker(point,{radius:6,color:'#2bc4a0'}).addTo(map).bindPopup(label);
+  points.push(point);
+  if(points.length>1)L.polyline(points,{color:'#2bc4a0',weight:2,dashArray:'5 5'}).addTo(map);
+  map.fitBounds(L.latLngBounds(points),{padding:[24,24],maxZoom:5});
+}
+init();
+</script>
+</body>
+</html>

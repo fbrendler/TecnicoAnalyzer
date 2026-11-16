@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         cm = getSystemService(ConnectivityManager.class);
         wm = (WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
-        int startTab=0;
+        int startTab=10;
         if (state != null) {
             photo = state.getParcelable("photo"); photoPath = state.getString("photoPath"); photoMode = state.getInt("mode", MODE_TEXT);
             startTab = state.getInt("tab", 0);
@@ -170,7 +170,7 @@ public class MainActivity extends Activity {
         logo.setContentDescription("Sobre o Técnico Analyzer"); logo.setOnClickListener(v->show(5));
         header.addView(logo,new LinearLayout.LayoutParams(dp(44),dp(44)));
         LinearLayout brand=new LinearLayout(this); brand.setOrientation(LinearLayout.VERTICAL); brand.setPadding(dp(10),0,dp(8),0);
-        brand.setOnClickListener(v->show(5));
+        brand.setOnClickListener(v->show(10));
         TextView appName=text("Técnico Analyzer",19); appName.setTypeface(null,android.graphics.Typeface.BOLD); appName.setPadding(0,0,0,0);
         String appVersion="";
         try { appVersion=getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
@@ -178,6 +178,11 @@ public class MainActivity extends Activity {
         TextView tagline=text("Ferramentas de campo • v"+appVersion,12); tagline.setTextColor(c.textMuted); tagline.setPadding(0,0,0,0);
         brand.addView(appName); brand.addView(tagline);
         header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        if(index!=10) {
+            Button menuButton=compactButton("☰ Menu",()->show(10));
+            menuButton.setContentDescription("Abrir menu de ferramentas");
+            header.addView(menuButton);
+        }
         TextView themeToggle=text(c.dark?"☾  Escuro":"☀  Claro",12);
         themeToggle.setTypeface(null,android.graphics.Typeface.BOLD); themeToggle.setTextColor(c.textSecondary);
         themeToggle.setPadding(dp(12),dp(7),dp(12),dp(7)); themeToggle.setBackground(pressable(c.surfaceAlt,c.border,dp(18)));
@@ -185,8 +190,8 @@ public class MainActivity extends Activity {
         themeToggle.setOnClickListener(v->toggleTheme());
         header.addView(themeToggle);
         page.addView(header);
-        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre","Calculadora HFC","Configuração do roteador","Teste de velocidade","Sinal por cômodo"};
-        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute, portas TCP/UDP e tráfego","Dispositivos na rede local","Etiqueta do roteador, QR Code Wi-Fi e texto","Versão, novidades e privacidade","RG6 / RG11 · Divisores · DCs","Página de acesso com login da etiqueta","Brasil Banda Larga · medidor oficial (EAQ/Anatel)","Medições de Wi-Fi em cada ponto do imóvel"};
+        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre","Calculadora HFC","Configuração do roteador","Teste de velocidade","Sinal por cômodo","Menu de ferramentas"};
+        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute, portas TCP/UDP e tráfego","Dispositivos na rede local","Etiqueta do roteador, QR Code Wi-Fi e texto","Versão, novidades e privacidade","RG6 / RG11 · Divisores · DCs","Página de acesso com login da etiqueta","Brasil Banda Larga · medidor oficial (EAQ/Anatel)","Medições de Wi-Fi em cada ponto do imóvel","Escolha uma área para continuar"};
         TextView title=text(titles[index],26); title.setTypeface(null,android.graphics.Typeface.BOLD); title.setPadding(0,dp(8),0,0);
         TextView subtitle=text(subtitles[index],13); subtitle.setTextColor(c.textSecondary); subtitle.setPadding(0,0,0,dp(8));
         if(index==0||index==1) {
@@ -200,31 +205,68 @@ public class MainActivity extends Activity {
         }
         page.addView(subtitle);
     }
-    private void addBottomNav(int index) {
-        View line=new View(this); line.setBackgroundColor(c.divider);
-        page.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
-        LinearLayout nav=new LinearLayout(this); nav.setGravity(Gravity.CENTER_VERTICAL); nav.setPadding(0,dp(8),0,0);
-        String[] tabs={"Início","Wi-Fi","Testes","Varredura","Câmera","Calculadora HFC"};
-        int[] targets={0,1,2,3,4,6}; // 5 = Sobre, aberta pelo logo
-        for(int i=0;i<tabs.length;i++) {
-            final int target=targets[i]; boolean selected=target==index||(index==7&&target==4)||(index==8&&target==2)||(index==9&&target==3); // telas abertas a partir de outra aba
-            TextView item=text(tabs[i],12); item.setGravity(Gravity.CENTER); item.setSingleLine(true);
-            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            item.setTypeface(null,selected?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
-            item.setTextColor(selected?c.text:c.textSecondary);
-            item.setPadding(dp(2),dp(11),dp(2),dp(11));
-            // Celular: "Calculadora HFC" quebra em 2 linhas (sem cortar), com menos espaço vertical para a barra não crescer.
-            if(target==6&&getResources().getConfiguration().screenWidthDp<600) {
-                item.setSingleLine(false); item.setMaxLines(2); item.setText("Calculadora\nHFC"); item.setPadding(dp(2),dp(3),dp(2),dp(3));
-                // Fonte se ajusta (até 9 sp) para "Calculadora" caber inteira na largura da aba, sem partir a palavra.
-                item.setAutoSizeTextTypeUniformWithConfiguration(9,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-            }
-            item.setBackground(selected?pressable(c.surfaceAlt,c.border,dp(12)):pressable(Color.TRANSPARENT,Color.TRANSPARENT,dp(12)));
-            item.setOnClickListener(v->show(target));
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1f); lp.setMargins(dp(2),0,dp(2),0);
-            nav.addView(item,lp);
+    /** A navegação principal fica na tela de menus; nas telas internas há um atalho no cabeçalho. */
+    private void addBottomNav(int index) { }
+
+    /** Tela inicial de navegação: cada cartão abre uma área completa do aplicativo. */
+    private void addMenuHome() {
+        TextView intro=text("O que você precisa fazer?",20);
+        intro.setTypeface(null,android.graphics.Typeface.BOLD);
+        intro.setPadding(dp(2),dp(8),0,dp(4));
+        body.addView(intro);
+        TextView hint=text("Selecione uma ferramenta para ver as informações e opções.",14);
+        hint.setTextColor(c.textSecondary);
+        hint.setPadding(dp(2),0,0,dp(16));
+        body.addView(hint);
+
+        String[][] items={
+            {"⌂","Informações","Aparelho, conexão e relatório", "0"},
+            {"◉","Wi-Fi","Sinal, canais e espectro", "1"},
+            {"↗","Testes","Ping, rota, portas e velocidade", "2"},
+            {"⌕","Varredura","Dispositivos da rede local", "3"},
+            {"▣","Câmera","Etiqueta, QR Code e texto", "4"},
+            {"＋","Calculadora HFC","Cabos, divisores e níveis", "6"}
+        };
+        int widthDp=getResources().getConfiguration().screenWidthDp;
+        int columns=widthDp>=900?3:widthDp>=600?2:1;
+        android.widget.GridLayout grid=new android.widget.GridLayout(this);
+        grid.setColumnCount(columns);
+        grid.setUseDefaultMargins(false);
+        for(int i=0;i<items.length;i++) {
+            final int targetTab=Integer.parseInt(items[i][3]);
+            LinearLayout card=new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(dp(16),dp(16),dp(14),dp(16));
+            card.setBackground(pressable(c.surface,c.border,dp(18)));
+            card.setClickable(true);
+            card.setFocusable(true);
+            TextView icon=text(items[i][0],26);
+            icon.setTextColor(c.accent);
+            icon.setGravity(Gravity.CENTER);
+            card.addView(icon,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            LinearLayout labels=new LinearLayout(this);
+            labels.setOrientation(LinearLayout.VERTICAL);
+            labels.setPadding(dp(14),0,0,0);
+            TextView title=text(items[i][1],17);
+            title.setTypeface(null,android.graphics.Typeface.BOLD);
+            TextView detail=text(items[i][2],13);
+            detail.setTextColor(c.textSecondary);
+            labels.addView(title);
+            labels.addView(detail);
+            card.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            TextView arrow=text("›",26);
+            arrow.setTextColor(c.textMuted);
+            card.addView(arrow);
+            card.setOnClickListener(v->show(targetTab));
+            android.widget.GridLayout.LayoutParams lp=new android.widget.GridLayout.LayoutParams();
+            lp.width=0;
+            lp.height=dp(92);
+            lp.columnSpec=android.widget.GridLayout.spec(i%columns,1f);
+            lp.setMargins(dp(4),dp(4),dp(4),dp(8));
+            grid.addView(card,lp);
         }
-        page.addView(nav,new LinearLayout.LayoutParams(-1,-2));
+        body.addView(grid,new LinearLayout.LayoutParams(-1,-2));
     }
 
     // ---------- Speedtest (app oficial da Ookla) ----------
@@ -414,6 +456,13 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.52",
+            "Navegação renovada: a barra inferior compacta saiu. O app inicia em um menu de ferramentas com cartões maiores; cada área abre seu conteúdo e oferece retorno ao menu. A grade se organiza em uma coluna no celular e em mais colunas em telas largas."},
+        {"0.51",
+            "Correção: a aba Testes não fecha mais ao montar a tela; o botão Visual Trace era adicionado duas vezes à hierarquia."},
+        {"0.50",
+            "Testes: Visual Trace com traceroute visual IPv4/IPv6, até 30 saltos, cancelamento e exportação. Mapa aproximado opcional de até 10 saltos públicos; a lista continua disponível quando roteadores não respondem.\n"
+            + "O mapa só consulta ipwho.is quando ativado; usa Leaflet e OpenStreetMap. A localização é aproximada e não representa o caminho físico."},
         {"0.49",
             "RSSI na câmera (AR) funciona em retrato: a projeção considera o giro da câmera e a legenda se posiciona acima dos botões; os botões viraram duas linhas de dois para caber no celular.\n"
             + "A tela acompanha a rotação do aparelho sem perder os pontos fixados."},
@@ -526,6 +575,7 @@ public class MainActivity extends Activity {
             +"IP público consultado em api4.ipify.org e api6.ipify.org ao abrir a aba Início.\n"
             +"Fabricante pela OUI: apenas os 3 primeiros bytes do MAC ou BSSID são enviados ao macvendors.com.\n"
             +"O teste de velocidade abre o app ou o site da Ookla, que têm política própria.\n"
+            +"Visual Trace: se o mapa opcional for ativado, os IPs públicos dos saltos são consultados em ipwho.is; Leaflet e OpenStreetMap recebem requisições de mapa. A localização é aproximada.\n"
             +"Atualização: ao abrir, o app consulta no GitHub qual é a última versão publicada; nenhum dado do aparelho é enviado.\n"
             +"Fotos são lidas no aparelho (ML Kit) e as tiradas pelo app são apagadas após a leitura.\n"
             +"Os resultados dos testes ficam só no aparelho e são descartados ao abrir o app de novo.");
@@ -547,7 +597,7 @@ public class MainActivity extends Activity {
         infoRow("Pacote",getPackageName());
         infoRow("Android do aparelho",Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")");
         button("Verificar atualização",()->checkForUpdate(true));
-        button("‹  Voltar ao início",()->show(0));
+        button("‹  Voltar ao menu",()->show(10));
     }
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
@@ -1438,6 +1488,15 @@ public class MainActivity extends Activity {
             v.setPadding(dp(16)+bars.left,dp(12)+bars.top,dp(16)+bars.right,dp(8)+bars.bottom); return insets;
         });
         addHeader(index);
+        if(index==10) {
+            ScrollView menuScroll=new ScrollView(this); menuScroll.setFillViewport(true); menuScroll.setVerticalScrollBarEnabled(false);
+            body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(0,dp(4),0,dp(20));
+            menuScroll.addView(body);
+            page.addView(menuScroll,new LinearLayout.LayoutParams(-1,0,1));
+            setContentView(page);
+            addMenuHome();
+            return;
+        }
         if(index==6||index==7||index==8) {
             // Calculadora, página do roteador e teste de velocidade rolam dentro do WebView; sem ScrollView nem puxar para atualizar.
             page.addView(index==6?hfcCalculator():index==7?routerPage():speedTestPage(),new LinearLayout.LayoutParams(-1,0,1));
@@ -1544,6 +1603,8 @@ public class MainActivity extends Activity {
             pingRow.addView(pingOnce,pl); pingRow.addView(continuousPingButton,pm); pingRow.addView(traceroute,pr);
             LinearLayout.LayoutParams prl=new LinearLayout.LayoutParams(-1,-2); prl.topMargin=dp(8); body.addView(pingRow,prl);
             note("PING -t: contínuo, 1 pacote por segundo, com perda e tempos (mín/méd/máx) até tocar em Parar. Para sozinho ao sair da aba ou do app.");
+            primary(button("Visual Trace · mapa opcional",()->startActivity(new Intent(this,VisualTraceActivity.class))));
+            note("Visual Trace: mostra saltos ICMP com TTL crescente em IPv4 ou IPv6. A localização aproximada é opcional e envia IPs públicos a um serviço externo; os traços não indicam o caminho físico.");
             // Três ações na mesma linha: TCP e UDP varrem PORTAS_PADRAO; o tráfego vai para a 8080.
             LinearLayout portRow=new LinearLayout(this);
             Button scanTcp=primary(button("TCP",()->{String h=validHost(host); runPortScan(h,false);}));
@@ -3040,6 +3101,7 @@ public class MainActivity extends Activity {
         }
         if(tab==8) { show(2); return; } // teste de velocidade → Testes
         if(tab==9) { show(3); return; } // sinal por cômodo → Varredura
+        if(tab>=0&&tab<=6) { show(10); return; }
         super.onBackPressed();
     }
 
