@@ -30,6 +30,18 @@ CI: `.github/workflows/android.yml` ("Gerar APK de teste") roda por acionamento 
 
 Dependências fixadas: AGP 9.5.1, Gradle 9.6.0, AndroidX Core 1.15.0, SwipeRefreshLayout 1.1.0, ML Kit Text Recognition 16.0.1, ML Kit Barcode Scanning 17.3.0 e JUnit 4.13.2.
 
+## Publicando uma atualização
+
+O aviso de atualização dentro do app não lê este repositório: ele consulta a última release do canal **público** `fbrendler/tecnico-analyzer-download` (`releases/latest`, asset `tecnico-analyzer.apk`) e abre `https://fbrendler.github.io/tecnico-analyzer-download/` como página de download. Publicar só aqui não chega ao celular de ninguém.
+
+1. Gere o release assinado: `gradle :app:assembleRelease` (precisa de `keystore.properties`).
+2. Copie `app/build/outputs/apk/release/app-release.apk` para um arquivo chamado **exatamente** `tecnico-analyzer.apk`.
+3. Publique no canal: `gh release create vX.YY tecnico-analyzer.apk -R fbrendler/tecnico-analyzer-download --title "Tecnico Analyzer X.YY" --notes-file notas.md`.
+4. Atualize o `index.html` do canal (versão, tamanho, SHA-256 no rodapé e "Novidades").
+5. Confira `https://api.github.com/repos/fbrendler/tecnico-analyzer-download/releases/latest`: precisa trazer a tag nova e o asset `tecnico-analyzer.apk`. Um app antigo avisa ~2,5 s depois de abrir, ou em **Sobre › Verificar atualização**.
+
+Assinatura: o APK do canal tem de ser assinado com a mesma chave do que já está instalado, senão o Android recusa ("assinatura diferente" — desinstalar e reinstalar resolve uma vez). Builds `debug` usam o pacote `.teste` e nunca atualizam o app publicado: são outro aplicativo.
+
 ## Recursos e limites reais
 
 | Recurso solicitado | Estado do código v0.52 |
