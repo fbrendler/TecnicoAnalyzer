@@ -463,6 +463,8 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.54",
+            "Informações: cartão \"Verifique o celular do cliente\" com QR code que abre tecnico-analyzer.pages.dev — o cliente aponta a câmera e vê a ficha do aparelho dele no navegador, sem instalar nada. O QR é gerado no próprio celular (funciona sem internet) e o link também pode ser compartilhado."},
         {"0.53",
             "Menu de ferramentas: os cartões deixam de ter altura fixa. O texto de apoio aparecia cortado na base em telas com densidade alta (como o POCO X5 Pro); agora o cartão cresce conforme o conteúdo."},
         {"0.52",
@@ -806,6 +808,53 @@ public class MainActivity extends Activity {
         ));
         LinearLayout card=(LinearLayout)body.getChildAt(body.getChildCount()-1); // cartão criado pelo infoGrid
         card.addView(label,0); card.addView(heading,1); card.addView(spec,2);
+    }
+    /**
+     * QR para o cliente abrir o diagnóstico do próprio aparelho no navegador dele.
+     * O QR é gerado no aparelho (QrCode) e fica sobre fundo branco para ler bem no tema escuro.
+     */
+    private void addClientCheckCard() {
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16),dp(14),dp(16),dp(14));
+        card.setBackground(roundRect(c.surface,dp(14),c.border));
+        TextView title=text("Verifique o celular do cliente",16);
+        title.setTypeface(null,android.graphics.Typeface.BOLD); title.setPadding(0,0,0,0);
+        TextView hint=text("Peça para o cliente apontar a câmera para o QR code: abre o diagnóstico do aparelho dele no navegador, sem instalar nada.",13);
+        hint.setTextColor(c.textSecondary); hint.setLineSpacing(dp(2),1f); hint.setPadding(0,dp(4),0,dp(8));
+        card.addView(title); card.addView(hint);
+
+        int size=dp(190);
+        LinearLayout qrBox=new LinearLayout(this); qrBox.setGravity(Gravity.CENTER);
+        qrBox.setBackground(roundRect(Color.WHITE,dp(12),Color.WHITE));
+        qrBox.setPadding(dp(10),dp(10),dp(10),dp(10));
+        ImageView qr=new ImageView(this);
+        qr.setContentDescription("QR code do diagnóstico do cliente");
+        try {
+            int[] pixels=QrCode.pixels(QrCode.matrix(QrCode.CLIENT_CHECK_URL,size),Color.BLACK,Color.WHITE);
+            qr.setImageBitmap(android.graphics.Bitmap.createBitmap(pixels,size,size,android.graphics.Bitmap.Config.ARGB_8888));
+        } catch(Exception e) {
+            qr.setImageResource(android.R.drawable.stat_notify_error);
+        }
+        qrBox.addView(qr,new LinearLayout.LayoutParams(size,size));
+        LinearLayout.LayoutParams boxLp=new LinearLayout.LayoutParams(-2,-2);
+        boxLp.gravity=Gravity.CENTER_HORIZONTAL; boxLp.topMargin=dp(4); boxLp.bottomMargin=dp(8);
+        card.addView(qrBox,boxLp);
+
+        TextView url=text(QrCode.CLIENT_CHECK_URL.replace("https://","").replaceAll("/$",""),13);
+        url.setTextColor(c.link); url.setGravity(Gravity.CENTER_HORIZONTAL); url.setPadding(0,dp(2),0,dp(2));
+        url.setOnClickListener(v->openExternal(QrCode.CLIENT_CHECK_URL,null));
+        card.addView(url);
+        TextView share=text("Compartilhar link ›",13); share.setTextColor(c.link);
+        share.setGravity(Gravity.CENTER_HORIZONTAL); share.setPadding(0,dp(6),0,0);
+        share.setOnClickListener(v->{
+            Intent send=new Intent(Intent.ACTION_SEND); send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT,"Diagnóstico do seu celular: "+QrCode.CLIENT_CHECK_URL);
+            try { startActivity(Intent.createChooser(send,"Compartilhar link")); } catch(Exception ignored) { }
+        });
+        card.addView(share);
+
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(10);
+        body.addView(card,lp);
     }
     private void addWifiStandards() {
         LinearLayout card=new LinearLayout(this); card.setOrientation(1);
@@ -1527,6 +1576,7 @@ public class MainActivity extends Activity {
         setContentView(page);
         if(index==0) {
             addDeviceInfo();
+            addClientCheckCard();
             addWifiStandards();
             Network active=cm.getActiveNetwork();
             NetworkCapabilities caps=active==null?null:cm.getNetworkCapabilities(active);

@@ -1,0 +1,5 @@
+Técnico Analyzer 0.54 (versionCode 45)
+Tela Informações: novo cartão "Verifique o celular do cliente", logo abaixo da ficha do aparelho.
+QR code abre https://tecnico-analyzer.pages.dev/ — o cliente aponta a câmera e vê no navegador dele a ficha do próprio aparelho, sem instalar nada.
+O QR é gerado no próprio celular (biblioteca ZXing core, só codificação) e continua funcionando sem internet; fundo branco fixo para leitura no tema escuro.
+O endereço também aparece tocável (abre no navegador do técnico) e há "Compartilhar link" para enviar ao cliente.
