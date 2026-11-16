@@ -77,6 +77,9 @@ public final class SpeedtestClaroTable {
         list.add(new Server(21852, "Santos", "SP", "Claro Fibra - STS", "velocimetro-sts.virtua.com.br.prod.hosts.ooklaserver.net", 8080, -23.9561d, -46.3264d));
         list.add(new Server(21939, "Curitiba", "PR", "Claro Fibra - CTB", "velocimetro-ctb.virtua.com.br.prod.hosts.ooklaserver.net", 8080, -25.4167d, -49.25d));
         list.add(new Server(16338, "Florianópolis", "SC", "Claro Fibra - FLN", "velocimetro-fln.virtua.com.br.prod.hosts.ooklaserver.net", 8080, -27.5929d, -48.5524d));
+        // Também em Florianópolis: móvel da Claro e o PoP-SC/RNP.
+        list.add(new Server(21732, "Florianópolis", "SC", "Claro Móvel - FLN2", "spd13.claro.com.br", 8080, -27.5929d, -48.5524d));
+        list.add(new Server(1201, "Florianópolis", "SC", "PoP-SC/RNP", "speedtest.pop-sc.rnp.br.prod.hosts.ooklaserver.net", 8080, -27.5929d, -48.5524d));
         list.add(new Server(14143, "Porto Alegre", "RS", "Claro Fibra - POA", "velocimetro-poa.virtua.com.br.prod.hosts.ooklaserver.net", 8080, -30.0331d, -51.23d));
         SERVERS = Collections.unmodifiableList(list);
     }

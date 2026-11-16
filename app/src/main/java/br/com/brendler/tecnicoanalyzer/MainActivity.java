@@ -407,6 +407,8 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.47",
+            "Speedtest CLI Android: Florianópolis passa a ter três servidores na lista — Claro Fibra - FLN (16338), Claro Móvel - FLN2 (21732) e PoP-SC/RNP (1201)."},
         {"0.46",
             "Wi-Fi: painel Band steering compara 2,4 GHz e 5 GHz do mesmo SSID, mostra em qual banda você está, o delta em dB e um veredito (ex.: \"a rede não está te movendo\").\n"
             + "Histórico das trocas de banda da sessão, com horário e sinal, para anexar ao relatório do atendimento."},

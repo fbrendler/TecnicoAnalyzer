@@ -11,7 +11,7 @@ import org.junit.Test;
 public class SpeedtestClaroTableTest {
 
     @Test public void temAsTrintaCidadesDoDocumento() {
-        assertEquals(30, SpeedtestClaroTable.all().size());
+        assertEquals(32, SpeedtestClaroTable.all().size());
     }
 
     @Test public void encontraCidadeComEAcento() {
@@ -36,6 +36,14 @@ public class SpeedtestClaroTableTest {
 
     @Test public void aceitaComecoDoNome() {
         assertEquals(22406, SpeedtestClaroTable.byCity("belo").id);
+    }
+
+    @Test public void florianopolisTemTresServidores() {
+        assertEquals(16338, SpeedtestClaroTable.byCity("Florianópolis").id);
+        assertEquals("Claro Móvel - FLN2", SpeedtestClaroTable.byId(21732).sponsor);
+        assertEquals("spd13.claro.com.br", SpeedtestClaroTable.byId(21732).host);
+        assertEquals("PoP-SC/RNP", SpeedtestClaroTable.byId(1201).sponsor);
+        assertEquals("speedtest.pop-sc.rnp.br.prod.hosts.ooklaserver.net", SpeedtestClaroTable.byId(1201).host);
     }
 
     @Test public void cidadeDesconhecidaDevolveNulo() {

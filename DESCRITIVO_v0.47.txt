@@ -1,0 +1,7 @@
+v0.47 — Servidores de Florianópolis no Speedtest CLI Android
+
+- Lista de cidades/servidores de Florianópolis-SC passa de 1 para 3 opções:
+  - 16338 Claro Fibra - FLN (velocimetro-fln.virtua.com.br)
+  - 21732 Claro Móvel - FLN2 (spd13.claro.com.br)
+  - 1201 PoP-SC/RNP (speedtest.pop-sc.rnp.br)
+- A cidade continua abrindo no 16338; os outros dois aparecem na lista para escolha manual.
