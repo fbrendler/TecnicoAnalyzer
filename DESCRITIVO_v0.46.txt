@@ -1,0 +1,7 @@
+v0.46 — Band steering
+
+- Wi-Fi: painel "Band steering" com as bandas do mesmo SSID lado a lado (canal, largura, dBm),
+  marca a conectada e mostra o delta entre 2,4 e 5 GHz.
+- Veredito automático: avisa quando o 5 GHz está fraco (-67 dBm ou pior) e o 2,4 está 8 dB ou mais
+  melhor, caso clássico de rede que não está movendo o cliente.
+- Histórico das trocas de banda desta sessão (horário e sinal de cada troca).
