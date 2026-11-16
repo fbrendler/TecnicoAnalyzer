@@ -414,6 +414,9 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.49",
+            "RSSI na câmera (AR) funciona em retrato: a projeção considera o giro da câmera e a legenda se posiciona acima dos botões; os botões viraram duas linhas de dois para caber no celular.\n"
+            + "A tela acompanha a rotação do aparelho sem perder os pontos fixados."},
         {"0.48",
             "Band steering saiu da aba Wi-Fi: agora é uma tela em Testes, com 2,4/5 GHz lado a lado (canal, largura e BSSID), veredito colorido, teste guiado de caminhada com hora e níveis da troca, e atalho para os ajustes de Wi-Fi.\n"
             + "Na aba Wi-Fi ficou só uma linha compacta (2,4 e 5 GHz do SSID conectado) que abre a tela ao toque.\n"

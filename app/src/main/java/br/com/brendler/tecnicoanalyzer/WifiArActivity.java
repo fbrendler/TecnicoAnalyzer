@@ -77,6 +77,8 @@ public class WifiArActivity extends Activity implements SensorEventListener, Sur
     private int currentRssi = -127;
     private boolean opened;
     private int lensFacing = Camera.CameraInfo.CAMERA_FACING_BACK;
+    private View bottomPanel;
+    private int sensorOrientation = 90;
 
     private final Runnable sampler = new Runnable() {
         @Override public void run() {
@@ -179,8 +181,9 @@ public class WifiArActivity extends Activity implements SensorEventListener, Sur
         bottomLp.gravity = Gravity.BOTTOM;
         bottomLp.setMargins(dp(12), 0, dp(12), dp(12));
         root.addView(bottom, bottomLp);
+        bottomPanel = bottom;
 
-        LinearLayout buttons = new LinearLayout(this);
+        // Duas linhas de dois botões: cabe no celular em retrato e também no tablet.
         Button pin = makeButton("Fixar ponto", true);
         pin.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { pinPoint(); }
@@ -197,18 +200,21 @@ public class WifiArActivity extends Activity implements SensorEventListener, Sur
         close.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
+        LinearLayout firstRow = new LinearLayout(this);
         LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, -2, 1);
         LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, -2, 1);
+        p2.leftMargin = dp(6);
+        firstRow.addView(pin, p1);
+        firstRow.addView(clear, p2);
+        bottom.addView(firstRow);
+        LinearLayout secondRow = new LinearLayout(this);
         LinearLayout.LayoutParams p3 = new LinearLayout.LayoutParams(0, -2, 1);
         LinearLayout.LayoutParams p4 = new LinearLayout.LayoutParams(0, -2, 1);
-        p2.leftMargin = dp(6); p2.rightMargin = dp(6);
-        p3.leftMargin = dp(6); p3.rightMargin = dp(6);
-        p4.leftMargin = dp(6);
-        buttons.addView(pin, p1);
-        buttons.addView(clear, p2);
-        buttons.addView(flip, p3);
-        buttons.addView(close, p4);
-        bottom.addView(buttons);
+        p3.topMargin = dp(6); p3.rightMargin = dp(6);
+        p4.topMargin = dp(6);
+        secondRow.addView(flip, p3);
+        secondRow.addView(close, p4);
+        bottom.addView(secondRow);
 
         TextView hint = new TextView(this);
         hint.setText("Aponte para o ambiente e toque em Fixar ponto em cada local. Gire o aparelho: os pontos ficam na direção em que foram medidos.");
@@ -341,18 +347,8 @@ public class WifiArActivity extends Activity implements SensorEventListener, Sur
             camera.setParameters(parameters);
             Camera.CameraInfo info = new Camera.CameraInfo();
             Camera.getCameraInfo(id >= 0 ? id : 0, info);
-            int rotation = getWindowManager().getDefaultDisplay().getRotation();
-            int degrees = rotation == android.view.Surface.ROTATION_90 ? 90
-                    : rotation == android.view.Surface.ROTATION_180 ? 180
-                    : rotation == android.view.Surface.ROTATION_270 ? 270 : 0;
-            int displayOrientation;
-            if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) {
-                displayOrientation = (info.orientation + degrees) % 360;
-                displayOrientation = (360 - displayOrientation) % 360;
-            } else {
-                displayOrientation = (info.orientation - degrees + 360) % 360;
-            }
-            camera.setDisplayOrientation(displayOrientation);
+            sensorOrientation = info.orientation;
+            applyDisplayOrientation();
             camera.setPreviewDisplay(preview.getHolder());
             camera.startPreview();
             opened = true;
@@ -364,6 +360,30 @@ public class WifiArActivity extends Activity implements SensorEventListener, Sur
             opened = false;
             Toast.makeText(this, "Câmera indisponível: " + e.getClass().getSimpleName(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyDisplayOrientation() {
+        if (camera == null) return;
+        int rotation = getWindowManager().getDefaultDisplay().getRotation();
+        int degrees = rotation == android.view.Surface.ROTATION_90 ? 90
+                : rotation == android.view.Surface.ROTATION_180 ? 180
+                : rotation == android.view.Surface.ROTATION_270 ? 270 : 0;
+        int displayOrientation;
+        if (lensFacing == Camera.CameraInfo.CAMERA_FACING_FRONT) {
+            displayOrientation = (sensorOrientation + degrees) % 360;
+            displayOrientation = (360 - displayOrientation) % 360;
+        } else {
+            displayOrientation = (sensorOrientation - degrees + 360) % 360;
+        }
+        try { camera.setDisplayOrientation(displayOrientation); } catch (Exception ignored) { }
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyDisplayOrientation();
+        if (overlay != null) overlay.invalidate();
     }
 
     @SuppressWarnings("deprecation")
@@ -442,13 +462,17 @@ public class WifiArActivity extends Activity implements SensorEventListener, Sur
             if (w <= 0 || h <= 0) return;
             float centerX = w / 2f;
             float centerY = h / 2f;
-            float pxPerDegX = w / H_FOV_DEG;
-            float pxPerDegY = h / V_FOV_DEG;
+            // Em retrato a imagem da câmera gira: a horizontal da tela cobre o FOV vertical do sensor.
+            boolean portrait = h > w;
+            float spanX = portrait ? V_FOV_DEG : H_FOV_DEG;
+            float spanY = portrait ? H_FOV_DEG : V_FOV_DEG;
+            float pxPerDegX = w / spanX;
+            float pxPerDegY = h / spanY;
 
             for (Blob blob : blobs) {
                 float dx = normalize(blob.yaw - yaw);
                 float dy = blob.pitch - pitch;
-                if (Math.abs(dx) > H_FOV_DEG || Math.abs(dy) > V_FOV_DEG) continue;
+                if (Math.abs(dx) > spanX || Math.abs(dy) > spanY) continue;
                 float x = centerX + dx * pxPerDegX;
                 float y = centerY - dy * pxPerDegY;
                 int color = signalColor(blob.rssi);
@@ -477,7 +501,11 @@ public class WifiArActivity extends Activity implements SensorEventListener, Sur
         }
 
         private void drawLegend(Canvas canvas, float w, float h) {
-            float left = dp(18), right = w - dp(18), top = h - dp(150), bottom = top + dp(10);
+            float panelTop = h - dp(12);
+            if (bottomPanel != null && bottomPanel.getHeight() > 0) {
+                panelTop = h - bottomPanel.getHeight() - dp(16);
+            }
+            float left = dp(18), right = w - dp(18), top = panelTop - dp(26), bottom = top + dp(10);
             int[] colors = {0xFFEF5A5F, 0xFFE8B04A, 0xFF3DCB7A};
             paint.setShader(new android.graphics.LinearGradient(left, top, right, top, colors, null,
                     Shader.TileMode.CLAMP));

@@ -1,0 +1,6 @@
+v0.49 — AR em retrato
+
+- A tela "RSSI na câmera" deixou de travar em paisagem: segue a rotação do aparelho.
+- Projeção ajustada para retrato (a horizontal da tela passa a cobrir o FOV vertical do sensor).
+- Botões em duas linhas de dois (Fixar/Limpar e Virar/Sair), cabendo no celular.
+- Legenda de dBm posicionada logo acima do painel de botões, sem sobrepor.
