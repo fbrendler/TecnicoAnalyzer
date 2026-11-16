@@ -12,7 +12,7 @@ Capturas do POCO X5 Pro (Android 14); os endereços MAC (BSSID) foram cobertos.
 
 Ferramentas de campo do Fábio Brendler. Código Java, Android 11+ (API 30), interface em português e processamento local de fotos com ML Kit.
 
-**Versão atual: 0.55 (versionCode 46).** No fim do menu, o cartão **VoIP** abre a consulta pública de numeração da ABR Telecom (`consultanumero.abrtelecom.com.br`): a tela tem um único botão que abre o site no navegador, onde o técnico digita o número e vê a operadora atual e a portabilidade. A tela Informações mantém, entre a ficha do aparelho e o suporte a padrões Wi-Fi, o cartão **"Verifique o celular do cliente"**: QR code gerado no próprio aparelho que abre `https://tecnico-analyzer.pages.dev/` no navegador do cliente (ficha do aparelho dele, sem instalar nada), com link tocável e compartilhamento. Menu de ferramentas com cartões que crescem conforme o conteúdo (na 0.52 o texto de apoio era cortado em telas de densidade alta); a barra inferior compacta saiu e as telas internas voltam ao menu pelo cabeçalho ou pelo botão Voltar. Inclui o Visual Trace (0.50) e a correção do fechamento da aba Testes (0.51).
+**Versão atual: 0.56 (versionCode 47).** O cartão **Calculadoras** do menu (antes "Calculadora HFC") abre uma tela para escolher a tecnologia: **Calculadora HFC** ou a nova **Calculadora G-PON** (da NAP/DIO à ONT, 1490 nm), ambas embarcadas no APK, sem internet, no layout de celular; voltar de uma calculadora retorna à tela Calculadoras. No fim do menu, o cartão **VoIP** abre a consulta pública de numeração da ABR Telecom (`consultanumero.abrtelecom.com.br`): a tela tem um único botão que abre o site no navegador, onde o técnico digita o número e vê a operadora atual e a portabilidade. A tela Informações mantém, entre a ficha do aparelho e o suporte a padrões Wi-Fi, o cartão **"Verifique o celular do cliente"**: QR code gerado no próprio aparelho que abre `https://tecnico-analyzer.pages.dev/` no navegador do cliente (ficha do aparelho dele, sem instalar nada), com link tocável e compartilhamento. Menu de ferramentas com cartões que crescem conforme o conteúdo (na 0.52 o texto de apoio era cortado em telas de densidade alta); a barra inferior compacta saiu e as telas internas voltam ao menu pelo cabeçalho ou pelo botão Voltar. Inclui o Visual Trace (0.50) e a correção do fechamento da aba Testes (0.51).
 
 Build debug e release assinado compilados localmente com Gradle 9.6.0, AGP 9.5.1 e JDK 17. Ainda **não** houve homologação em aparelhos reais de campo: o roteiro está em `VALIDACAO.md`.
 
@@ -64,7 +64,7 @@ Assinatura: o APK do canal tem de ser assinado com a mesma chave do que já est�
 | Portas abertas | Conexão TCP em até 64 portas por alvo; timeout e erro são tratados separadamente. Sem teste UDP ou abertura externa pelo NAT. |
 | Câmera para Wi-Fi | Foto ou imagem de QR Wi-Fi, confirmação do usuário e do Android; redes abertas/WPA/WPA2 pessoal. Não implementa WEP, EAP, rede oculta ou SAE exclusivo. |
 | OCR estilo Lens | Extrai texto latino de foto ou imagem e permite selecionar/copiar/compartilhar via relatório. Sem busca visual, tradução ou OCR em vídeo. |
-| Calculadora HFC | RG6/RG11, divisores e DCs: perdas e níveis calculados no aparelho. É calculadora, não medição de potência. |
+| Calculadoras | **HFC** (`assets/hfc`): RG6/RG11, divisores e DCs. **G-PON** (`assets/gpon`, cópia da 0.71 de `fbrendler/gpon-calculator-fbrendler`): potência na NAP/DIO, fibra a 0,00023 dB/m, divisor 1:2, cordões, conectores e PTO, faixa estimada de RX na ONT e comparação com −25 a 0 dBm (NAP/DIO) e −27 a −8 dBm (ONT). Calculadoras, não medição de potência. |
 | Relatório | Resultados com data/hora, compartilhamento pelo Android e limpeza. Sessão em memória; sem histórico durável ou PDF. |
 
 ## Privacidade e operação
@@ -86,7 +86,7 @@ Assinatura: o APK do canal tem de ser assinado com a mesma chave do que já est�
 4. **Diagnóstico DNS**: comparar resolução do DNS configurado com servidores escolhidos, latência, timeout, A/AAAA e validação de DNS64/NAT64.
 5. **Indício de CGNAT/duplo NAT**: comparação assistida com IP WAN informado/lido do roteador; IP privado do celular sozinho não comprova CGNAT.
 6. **Inventário integrado ao CPE**: DHCP/ARP, dispositivos associados, MAC, OUI e tipo de conexão via APIs documentadas. Credenciais no Android Keystore.
-7. **HFC e GPON/XGS-PON**: ampliar a Calculadora HFC (hoje RG6/RG11, divisores e DCs) com orçamento óptico, perdas por conector/splitter/PTO e consulta de faixas de referência.
+7. **XGS-PON**: incluir nas Calculadoras o orçamento óptico de XGS-PON (a G-PON já existe desde a 0.56).
 8. **Leitura de etiquetas**: extrair serial, MAC, SSID e número de patrimônio com revisão manual e vínculo à ordem de serviço.
 9. **Laudo técnico**: histórico local, PDF, fotos autorizadas, ordem de serviço e comparação antes/depois.
 10. **Segurança Wi-Fi**: classificar WPA2/WPA3 e alertar sobre rede aberta; recomendação de canal deve considerar redes sobrepostas e limitações da medição.
