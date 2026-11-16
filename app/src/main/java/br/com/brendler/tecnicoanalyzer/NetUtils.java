@@ -269,4 +269,48 @@ final class NetUtils {
             if (e.getKey() != null && e.getKey().equalsIgnoreCase(key)) return e.getValue();
         return null;
     }
+
+    /** "interno" (faixas privadas, CGNAT, loopback, link-local) ou "externo"; null se não for IP. */
+    static String scope(String ip) {
+        if (ip == null) return null;
+        String value = ip.trim();
+        if (value.startsWith("[") && value.endsWith("]")) value = value.substring(1, value.length() - 1);
+        int percent = value.indexOf('%');
+        if (percent > 0) value = value.substring(0, percent);
+        if (value.indexOf(':') >= 0) {
+            String lower = value.toLowerCase(Locale.ROOT);
+            if (lower.equals("::1") || lower.equals("::") || lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd")) return "interno";
+            return "externo";
+        }
+        String[] parts = value.split("\\.");
+        if (parts.length != 4) return null;
+        int[] octet = new int[4];
+        for (int i = 0; i < 4; i++) {
+            try { octet[i] = Integer.parseInt(parts[i]); } catch (NumberFormatException e) { return null; }
+            if (octet[i] < 0 || octet[i] > 255) return null;
+        }
+        if (octet[0] == 10 || octet[0] == 127 || octet[0] == 0) return "interno";
+        if (octet[0] == 172 && octet[1] >= 16 && octet[1] <= 31) return "interno";
+        if (octet[0] == 192 && octet[1] == 168) return "interno";
+        if (octet[0] == 169 && octet[1] == 254) return "interno";
+        if (octet[0] == 100 && octet[1] >= 64 && octet[1] <= 127) return "interno";
+        if (octet[0] >= 224) return "interno";
+        return "externo";
+    }
+
+    /** Rótulo do serviço mais comum da porta; é só referência, não confirma o que está rodando. */
+    static String serviceName(int port) {
+        return switch (port) {
+            case 21 -> "FTP"; case 22 -> "SSH"; case 23 -> "Telnet"; case 25 -> "SMTP";
+            case 53 -> "DNS"; case 67, 68 -> "DHCP"; case 80 -> "HTTP"; case 110 -> "POP3";
+            case 123 -> "NTP"; case 143 -> "IMAP"; case 161, 162 -> "SNMP"; case 179 -> "BGP";
+            case 389, 636 -> "LDAP"; case 443 -> "HTTPS"; case 445 -> "SMB"; case 514 -> "Syslog";
+            case 554 -> "RTSP"; case 631 -> "IPP"; case 993, 995 -> "IMAP/POP3 TLS";
+            case 1194 -> "OpenVPN"; case 1723 -> "PPTP"; case 1883 -> "MQTT"; case 1900 -> "SSDP";
+            case 3306 -> "MySQL"; case 3389 -> "RDP"; case 5060, 5061 -> "SIP"; case 5353 -> "mDNS";
+            case 5432 -> "PostgreSQL"; case 5555 -> "ADB"; case 6379 -> "Redis"; case 8008, 8009 -> "Cast";
+            case 8080 -> "HTTP alt."; case 8443 -> "HTTPS alt."; case 9000 -> "HTTP 9000";
+            case 27017 -> "MongoDB"; default -> "—";
+        };
+    }
 }

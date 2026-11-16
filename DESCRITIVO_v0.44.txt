@@ -1,0 +1,14 @@
+Técnico Analyzer — versão 0.44 (não publicada sozinha; saiu junto com a 0.45)
+
+TESTES · TESTE DE VELOCIDADE
+• Brasil Banda Larga (medidor oficial EAQ/Anatel) abre dentro do app, ao lado do Speedtest (Ookla).
+• O site recebe identificação de navegador de computador para mostrar o medidor em vez do aviso
+  "baixe o app"; links de fora do medidor abrem no navegador.
+
+VARREDURA · SINAL POR CÔMODO
+• Leitura ao vivo do Wi-Fi conectado: sinal, PHY ↓/↑, banda, canal e ponto de acesso.
+• Adicione cada cômodo para registrar sinal (média de 3 s), velocidade PHY e latência ao gateway.
+• Gráfico do percurso com faixas de sinal bom/regular/ruim, lista com remoção e "Limpar medições".
+• Tudo vai para o relatório.
+
+Versão Android: 0.44 (versionCode 35)

@@ -140,19 +140,22 @@ public class MainActivity extends Activity {
     }
     /** Fundo arredondado com efeito de toque (ripple). fill/stroke TRANSPARENT = só o ripple. */
     private android.graphics.drawable.Drawable pressable(int fill,int stroke,int radius) {
+        return pressable(fill,stroke,radius,dp(1));
+    }
+    private android.graphics.drawable.Drawable pressable(int fill,int stroke,int radius,int strokeWidth) {
         android.graphics.drawable.GradientDrawable mask=new android.graphics.drawable.GradientDrawable();
         mask.setColor(Color.WHITE); mask.setCornerRadius(radius);
-        android.graphics.drawable.Drawable content=fill==Color.TRANSPARENT&&stroke==Color.TRANSPARENT?null:roundRect(fill,radius,stroke);
+        android.graphics.drawable.Drawable content=fill==Color.TRANSPARENT&&stroke==Color.TRANSPARENT?null:roundRect(fill,radius,stroke,strokeWidth);
         return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(c.ripple),content,mask);
     }
     private void styleButton(Button b,boolean primary) {
         b.setAllCaps(false); b.setStateListAnimator(null); b.setElevation(0);
         b.setTextSize(15); b.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
-        b.setTextColor(primary?c.onAccent:c.text);
-        b.setBackground(pressable(primary?c.accent:c.surface,primary?c.accent:c.border,dp(12)));
+        b.setTextColor(c.text);
+        b.setBackground(pressable(c.surface,c.border,dp(12)));
         b.setMinHeight(dp(50)); b.setMinimumHeight(dp(50)); b.setPadding(dp(16),dp(8),dp(16),dp(8));
     }
-    /** Destaca a ação principal da tela (botão vermelho). */
+    /** Destaca a ação principal da tela (contorno vermelho, sem preenchimento). */
     private Button primary(Button b) { styleButton(b,true); return b; }
     private void addHeader(int index) {
         LinearLayout header=new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(0,dp(2),0,dp(6));
@@ -176,8 +179,8 @@ public class MainActivity extends Activity {
         themeToggle.setOnClickListener(v->toggleTheme());
         header.addView(themeToggle);
         page.addView(header);
-        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre","Calculadora HFC","Configuração do roteador"};
-        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute e portas TCP","Dispositivos na rede local","Etiqueta do roteador, QR Code Wi-Fi e texto","Versão, novidades e privacidade","RG6 / RG11 · Divisores · DCs","Página de acesso com login da etiqueta"};
+        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre","Calculadora HFC","Configuração do roteador","Teste de velocidade","Sinal por cômodo"};
+        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute, portas TCP/UDP e tráfego","Dispositivos na rede local","Etiqueta do roteador, QR Code Wi-Fi e texto","Versão, novidades e privacidade","RG6 / RG11 · Divisores · DCs","Página de acesso com login da etiqueta","Brasil Banda Larga · medidor oficial (EAQ/Anatel)","Medições de Wi-Fi em cada ponto do imóvel"};
         TextView title=text(titles[index],26); title.setTypeface(null,android.graphics.Typeface.BOLD); title.setPadding(0,dp(8),0,0);
         TextView subtitle=text(subtitles[index],13); subtitle.setTextColor(c.textSecondary); subtitle.setPadding(0,0,0,dp(8));
         page.addView(title); page.addView(subtitle);
@@ -189,11 +192,11 @@ public class MainActivity extends Activity {
         String[] tabs={"Início","Wi-Fi","Testes","Varredura","Câmera","Calculadora HFC"};
         int[] targets={0,1,2,3,4,6}; // 5 = Sobre, aberta pelo logo
         for(int i=0;i<tabs.length;i++) {
-            final int target=targets[i]; boolean selected=target==index||(index==7&&target==4); // roteador abre a partir da Câmera
+            final int target=targets[i]; boolean selected=target==index||(index==7&&target==4)||(index==8&&target==2)||(index==9&&target==3); // telas abertas a partir de outra aba
             TextView item=text(tabs[i],12); item.setGravity(Gravity.CENTER); item.setSingleLine(true);
             item.setEllipsize(android.text.TextUtils.TruncateAt.END);
             item.setTypeface(null,selected?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
-            item.setTextColor(selected?c.onAccent:c.textSecondary);
+            item.setTextColor(selected?c.text:c.textSecondary);
             item.setPadding(dp(2),dp(11),dp(2),dp(11));
             // Celular: "Calculadora HFC" quebra em 2 linhas (sem cortar), com menos espaço vertical para a barra não crescer.
             if(target==6&&getResources().getConfiguration().screenWidthDp<600) {
@@ -201,7 +204,7 @@ public class MainActivity extends Activity {
                 // Fonte se ajusta (até 9 sp) para "Calculadora" caber inteira na largura da aba, sem partir a palavra.
                 item.setAutoSizeTextTypeUniformWithConfiguration(9,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
             }
-            item.setBackground(selected?pressable(c.accent,c.accent,dp(12)):pressable(Color.TRANSPARENT,Color.TRANSPARENT,dp(12)));
+            item.setBackground(selected?pressable(c.surfaceAlt,c.border,dp(12)):pressable(Color.TRANSPARENT,Color.TRANSPARENT,dp(12)));
             item.setOnClickListener(v->show(target));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1f); lp.setMargins(dp(2),0,dp(2),0);
             nav.addView(item,lp);
@@ -212,6 +215,8 @@ public class MainActivity extends Activity {
     // ---------- Speedtest (app oficial da Ookla) ----------
 
     private static final String SPEEDTEST_PACKAGE="org.zwanoo.android.speedtest";
+    /** Portas testadas na varredura TCP/UDP; o gerador de tráfego usa a 8080. */
+    private static final String PORTAS_PADRAO="22,53,80,443,445,554,8080,8443";
     /** Abre o app Speedtest se instalado (visível via <queries> no manifesto); senão oferece instalar ou usar o site. */
     private void openSpeedtest() {
         Intent launch=getPackageManager().getLaunchIntentForPackage(SPEEDTEST_PACKAGE);
@@ -394,6 +399,14 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.45",
+            "Testes: botão \"Speedtest CLI Android\" mede latência, download e upload contra o servidor Claro da cidade, sem abrir o app da Ookla.\n"
+            + "Escolha a cidade na lista (30 servidores Claro) ou use a localização do aparelho; resultado no formato JSON do Speedtest CLI, com botão para copiar.\n"
+            + "Testes: varredura TCP/UDP em paralelo (aberta/fechada/sem resposta, serviço e banner) e gerador de tráfego por porta; saiu o texto inicial do resultado.\n"
+            + "Medidor em Java usando os mesmos servidores do Speedtest (o binário do CLI não roda em processo de app: o Android bloqueia por seccomp). Cada etapa termina assim que a velocidade estabiliza (3 a 10 s), gastando menos dados, e o ping reaproveita a conexão."},
+        {"0.44",
+            "Testes: teste de velocidade Brasil Banda Larga (medidor oficial EAQ/Anatel) dentro do app, ao lado do Speedtest (Ookla).\n"
+            + "Varredura · Sinal por cômodo: leitura ao vivo do Wi-Fi conectado (sinal, PHY ↓/↑, banda, canal e ponto de acesso); adicione cada cômodo para registrar sinal (média de 3 s), velocidade PHY e latência ao gateway, com gráfico do percurso e lista; tudo vai para o relatório."},
         {"0.43",
             "Testes · Latência de Rede: seletor IPv4 | IPv6 (mede só pela versão escolhida, sem cair para a outra) e o IP medido de cada destino; gateway IPv6 (fe80::) medido pela interface.\n"
             + "Testes · PING -t: ping contínuo ao lado do Ping de 4 pacotes, 1 pacote por segundo até tocar em Parar, com enviados, recebidos, perda e tempos mín/méd/máx; para sozinho ao sair da aba ou do app e o resumo vai para o relatório.\n"
@@ -866,8 +879,8 @@ public class MainActivity extends Activity {
             chip.setPadding(dp(10),dp(4),dp(10),dp(4));
             android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
             boolean chipSelected=i==selectedWifiBand;
-            bg.setColor(chipSelected?c.accentSoft:c.surface); bg.setCornerRadius(dp(16));
-            bg.setStroke(dp(1),chipSelected?c.accent:c.border);
+            bg.setColor(chipSelected?c.surfaceAlt:c.surface); bg.setCornerRadius(dp(16));
+            bg.setStroke(dp(1),c.border);
             chip.setBackground(bg); chip.setTextColor(chipSelected?c.accent:c.textSecondary);
             chip.setTypeface(null,chipSelected?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
             chip.setPadding(dp(12),dp(6),dp(12),dp(6));
@@ -964,8 +977,14 @@ public class MainActivity extends Activity {
         }
     }
     private android.graphics.drawable.GradientDrawable roundRect(int color,int radius,int stroke) {
+        return roundRect(color,radius,stroke,dp(1));
+    }
+    /** Mesmo retangulo, com a espessura da borda explicita (destaque = 2 dp). */
+    private android.graphics.drawable.GradientDrawable roundRect(int color,int radius,int stroke,int strokeWidth) {
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setColor(color); bg.setCornerRadius(radius); bg.setStroke(dp(1),stroke); return bg;
+        bg.setColor(color); bg.setCornerRadius(radius);
+        if(strokeWidth>0) bg.setStroke(strokeWidth,stroke);
+        return bg;
     }
     private int signalColor(int rssi) {
         return rssi>=-60?c.good:rssi>=-75?c.warn:c.bad;
@@ -1310,6 +1329,7 @@ public class MainActivity extends Activity {
         if (busy) { Toast.makeText(this,"Aguarde o teste atual terminar.",Toast.LENGTH_SHORT).show(); return; }
         if(index!=3&&deviceDetail){deviceDetail=false;stopBonjourScan();}
         if(tab==7&&index!=7) leaveRouter();
+        if(tab==8&&index!=8) leaveSpeedTest(); // sair da tela encerra o teste de velocidade
         if(index==7&&routerTarget==null) index=4; // após recriar a Activity os dados da etiqueta não são restaurados
         tab = index;
         page = new LinearLayout(this); page.setOrientation(1); page.setBackgroundColor(c.bg);
@@ -1319,9 +1339,9 @@ public class MainActivity extends Activity {
             v.setPadding(dp(16)+bars.left,dp(12)+bars.top,dp(16)+bars.right,dp(8)+bars.bottom); return insets;
         });
         addHeader(index);
-        if(index==6||index==7) {
-            // Calculadora e página do roteador rolam dentro do WebView; sem ScrollView nem puxar para atualizar.
-            page.addView(index==6?hfcCalculator():routerPage(),new LinearLayout.LayoutParams(-1,0,1));
+        if(index==6||index==7||index==8) {
+            // Calculadora, página do roteador e teste de velocidade rolam dentro do WebView; sem ScrollView nem puxar para atualizar.
+            page.addView(index==6?hfcCalculator():index==7?routerPage():speedTestPage(),new LinearLayout.LayoutParams(-1,0,1));
             addBottomNav(index);
             setContentView(page);
             return;
@@ -1405,25 +1425,42 @@ public class MainActivity extends Activity {
             }
         } else if(index==2) {
             // Teste de velocidade em primeiro: é o teste mais usado em campo.
-            primary(button("Teste de velocidade (Speedtest)",this::openSpeedtest));
-            note("Abre o app Speedtest by Ookla. Para medir contra a Claro, toque no servidor e busque \"Claro\": há servidores Claro Fibra (rede fixa) e Claro Móvel em várias cidades. Os resultados não são importados nesta versão.");
+            // Três testes na mesma linha: Brasil Banda Larga e Speedtest CLI Android rodam no app; Speedtest abre o app da Ookla.
+            LinearLayout speedRow=new LinearLayout(this);
+            Button bbl=primary(button("Brasil Banda Larga",()->show(8)));
+            Button cli=primary(button("Speedtest CLI Android",()->startActivity(new Intent(this,SpeedtestClaroActivity.class))));
+            Button ookla=button("Speedtest (Ookla)",this::openSpeedtest);
+            body.removeView(bbl); body.removeView(cli); body.removeView(ookla);
+            LinearLayout.LayoutParams b1=new LinearLayout.LayoutParams(0,-2,1), b2=new LinearLayout.LayoutParams(0,-2,1), b3=new LinearLayout.LayoutParams(0,-2,1);
+            b2.leftMargin=dp(4); b2.rightMargin=dp(4);
+            speedRow.addView(bbl,b1); speedRow.addView(cli,b2); speedRow.addView(ookla,b3);
+            LinearLayout.LayoutParams srl=new LinearLayout.LayoutParams(-1,-2); srl.topMargin=dp(8); body.addView(speedRow,srl);
+            note("Teste de velocidade: Brasil Banda Larga (medidor oficial EAQ/Anatel) abre aqui dentro do app. Speedtest abre o app da Ookla; para medir contra a Claro, toque no servidor e busque \"Claro\". O botão Speedtest CLI Android mede aqui dentro, no servidor Claro da cidade escolhida.");
             addLatencyPanel();
             EditText host=input("IP ou domínio","1.1.1.1");
             // Campos lidos e validados na thread de UI; o job em segundo plano recebe só valores prontos.
-            // Ping (4 pacotes) e PING -t (contínuo até Parar) lado a lado.
+            // Ping (4 pacotes), PING -t (contínuo até Parar) e Traceroute lado a lado.
             LinearLayout pingRow=new LinearLayout(this);
-            Button pingOnce=primary(button("Ping • 4 pacotes",()->{String h=validHost(host); runJob(()->ping(h));}));
+            Button pingOnce=primary(button("Ping",()->{String h=validHost(host); runJob(()->ping(h));}));
             continuousPingButton=button(continuousPing!=null?"Parar":"PING -t",()->toggleContinuousPing(host));
-            body.removeView(pingOnce); body.removeView(continuousPingButton);
-            LinearLayout.LayoutParams pl=new LinearLayout.LayoutParams(0,-2,1), pr=new LinearLayout.LayoutParams(0,-2,1);
-            pl.rightMargin=dp(4); pr.leftMargin=dp(4);
-            pingRow.addView(pingOnce,pl); pingRow.addView(continuousPingButton,pr);
+            Button traceroute=button("Traceroute",()->{String h=validHost(host); runJob(()->trace(h));});
+            body.removeView(pingOnce); body.removeView(continuousPingButton); body.removeView(traceroute);
+            LinearLayout.LayoutParams pl=new LinearLayout.LayoutParams(0,-2,1), pm=new LinearLayout.LayoutParams(0,-2,1), pr=new LinearLayout.LayoutParams(0,-2,1);
+            pm.leftMargin=dp(4); pm.rightMargin=dp(4);
+            pingRow.addView(pingOnce,pl); pingRow.addView(continuousPingButton,pm); pingRow.addView(traceroute,pr);
             LinearLayout.LayoutParams prl=new LinearLayout.LayoutParams(-1,-2); prl.topMargin=dp(8); body.addView(pingRow,prl);
             note("PING -t: contínuo, 1 pacote por segundo, com perda e tempos (mín/méd/máx) até tocar em Parar. Para sozinho ao sair da aba ou do app.");
-            button("Traceroute • disponibilidade do sistema",()->{String h=validHost(host); runJob(()->trace(h));});
-            EditText ports=input("Portas TCP: vírgulas ou faixas (ex.: 22,80,8000-8010)","22,53,80,443,445,554,8080,8443");
-            primary(button("Testar portas TCP",()->{String h=validHost(host); List<Integer> list=NetUtils.parsePorts(ports.getText().toString()); runJob(()->portScan(h,list));}));
-            note("Portas: somente conexão TCP; timeout não prova que a porta está fechada. Traceroute usa sondas ping com TTL crescente; filtros podem ocultar saltos. Use alvos sob sua administração.");
+            // Três ações na mesma linha: TCP e UDP varrem PORTAS_PADRAO; o tráfego vai para a 8080.
+            LinearLayout portRow=new LinearLayout(this);
+            Button scanTcp=primary(button("TCP",()->{String h=validHost(host); runPortScan(h,false);}));
+            Button scanUdp=button("UDP",()->{String h=validHost(host); runPortScan(h,true);});
+            Button traffic=button("Gerar tráfego",()->{String h=validHost(host); showTrafficDialog(h);});
+            body.removeView(scanTcp); body.removeView(scanUdp); body.removeView(traffic);
+            LinearLayout.LayoutParams q1=new LinearLayout.LayoutParams(0,-2,1), q2=new LinearLayout.LayoutParams(0,-2,1), q3=new LinearLayout.LayoutParams(0,-2,1);
+            q2.leftMargin=dp(4); q2.rightMargin=dp(4);
+            portRow.addView(scanTcp,q1); portRow.addView(scanUdp,q2); portRow.addView(traffic,q3);
+            LinearLayout.LayoutParams prl2=new LinearLayout.LayoutParams(-1,-2); prl2.topMargin=dp(8); body.addView(portRow,prl2);
+            note("Portas testadas: 22, 53, 80, 443, 445, 554, 8080 e 8443. TCP confirma aberta/fechada pela resposta do host; UDP só mostra aberta quando o serviço responde. Gerar tráfego envia MB por TCP ou UDP para a porta 8080. Use apenas em alvos sob sua administração.");
         } else if(index==3) {
             if(deviceDetail&&selectedDevice!=null) addDeviceDetailUi(selectedDevice);
             else addDeviceScanUi();
@@ -1431,12 +1468,14 @@ public class MainActivity extends Activity {
             addCameraUi();
         } else if(index==5) {
             addAboutUi();
+        } else if(index==9) {
+            addRoomSurveyUi();
         }
-        result=text("Selecione uma ferramenta para iniciar.",13);
+        result=text("",13); result.setVisibility(View.GONE);
         result.setTypeface(android.graphics.Typeface.MONOSPACE); result.setTextIsSelectable(true);
         result.setBackground(roundRect(c.surfaceAlt,dp(12),c.border)); result.setPadding(dp(14),dp(12),dp(14),dp(12));
         LinearLayout.LayoutParams resultLp=new LinearLayout.LayoutParams(-1,-2); resultLp.topMargin=dp(12); result.setLayoutParams(resultLp);
-        if(index==0||index==1||index==3||index==4||index==5) result.setVisibility(View.GONE); // Câmera: aparece só com resultado
+        if(index==0||index==1||index==3||index==4||index==5||index==9) result.setVisibility(View.GONE); // Câmera: aparece só com resultado
         body.addView(result);
         if(index==1&&!wifiDetail&&!wifiAutoScanAttempted) {
             wifiAutoScanAttempted=true;
@@ -1494,6 +1533,19 @@ public class MainActivity extends Activity {
         }
     }
     private void addDeviceScanUi() {
+        // Atalho para o sinal por cômodo (mapa do Wi-Fi no imóvel).
+        LinearLayout rooms=new LinearLayout(this); rooms.setGravity(Gravity.CENTER_VERTICAL);
+        rooms.setPadding(dp(14),dp(10),dp(14),dp(10)); rooms.setBackground(pressable(c.surface,c.border,dp(14)));
+        LinearLayout roomsText=new LinearLayout(this); roomsText.setOrientation(LinearLayout.VERTICAL);
+        TextView roomsTitle=text("Sinal por cômodo",16); roomsTitle.setTypeface(null,android.graphics.Typeface.BOLD); roomsTitle.setPadding(0,0,0,0);
+        TextView roomsSub=text(roomPoints.isEmpty()?"Meça o Wi-Fi em cada ponto do imóvel e compare":roomPoints.size()+" "+(roomPoints.size()==1?"ponto medido":"pontos medidos")+" · toque para continuar",12);
+        roomsSub.setTextColor(c.textSecondary); roomsSub.setPadding(0,0,0,0);
+        roomsText.addView(roomsTitle); roomsText.addView(roomsSub);
+        TextView roomsArrow=text("›",22); roomsArrow.setTextColor(c.textSecondary);
+        rooms.addView(roomsText,new LinearLayout.LayoutParams(0,-2,1)); rooms.addView(roomsArrow);
+        rooms.setOnClickListener(v->show(9));
+        LinearLayout.LayoutParams roomsLp=new LinearLayout.LayoutParams(-1,-2); roomsLp.bottomMargin=dp(8); body.addView(rooms,roomsLp);
+
         LinearLayout selector=new LinearLayout(this); selector.setGravity(Gravity.CENTER_VERTICAL);
         selector.setPadding(dp(6),dp(5),dp(6),dp(5));
         selector.setBackground(roundRect(c.surfaceAlt,dp(14),c.border));
@@ -1813,8 +1865,8 @@ public class MainActivity extends Activity {
         body.addView(card,cardLp);
 
         Runnable paintChips=()-> {
-            v4.setTextColor(latencyIpv6?c.textSecondary:c.onAccent); v4.setBackground(latencyIpv6?pressable(c.surfaceAlt,c.border,dp(14)):pressable(c.accent,c.accent,dp(14)));
-            v6.setTextColor(latencyIpv6?c.onAccent:c.textSecondary); v6.setBackground(latencyIpv6?pressable(c.accent,c.accent,dp(14)):pressable(c.surfaceAlt,c.border,dp(14)));
+            v4.setTextColor(latencyIpv6?c.textSecondary:c.text); v4.setBackground(latencyIpv6?pressable(c.surface,c.border,dp(14)):pressable(c.surfaceAlt,c.border,dp(14)));
+            v6.setTextColor(latencyIpv6?c.text:c.textSecondary); v6.setBackground(latencyIpv6?pressable(c.surfaceAlt,c.border,dp(14)):pressable(c.surface,c.border,dp(14)));
         };
         Runnable measure=()-> {
             paintChips.run();
@@ -2127,6 +2179,126 @@ public class MainActivity extends Activity {
             catch(IOException e) {s.append(port).append(": erro de rede\n");}
         }
         return s.toString();
+    }
+    // ---------- Varredura de portas TCP/UDP e gerador de tráfego ----------
+
+    private void runPortScan(final String host, final boolean udp) {
+        final List<Integer> ports=NetUtils.parsePorts(PORTAS_PADRAO);
+        if(ports.isEmpty()) { display("Informe ao menos uma porta."); return; }
+        if(busy) { Toast.makeText(this,"Aguarde o teste atual terminar.",Toast.LENGTH_SHORT).show(); return; }
+        busy=true; result.setVisibility(View.VISIBLE); result.setText(udp?"Escaneando UDP…":"Escaneando TCP…");
+        worker.execute(()-> {
+            final StringBuilder out=new StringBuilder();
+            String error=null;
+            try {
+                Network network=cm.getActiveNetwork(); if(network==null) throw new IOException("Sem rede ativa");
+                final InetAddress address=network.getAllByName(host)[0];
+                String scope=NetUtils.scope(address.getHostAddress());
+                out.append(udp?"UDP":"TCP").append(" • ").append(address.getHostAddress());
+                if(scope!=null) out.append(" (").append(scope).append(')');
+                out.append(" • ").append(ports.size()).append(" porta(s)\n");
+                final long[] lastPaint={0};
+                PortScan.Listener listener=new PortScan.Listener() {
+                    @Override public void onHit(PortScan.Hit hit) {
+                        out.append(hit.line()).append('\n');
+                        long now=System.currentTimeMillis();
+                        if(now-lastPaint[0]>=250) {
+                            lastPaint[0]=now;
+                            final String snapshot=out.toString();
+                            runOnUiThread(()->{ if(!isDestroyed()) result.setText(snapshot); });
+                        }
+                    }
+                    @Override public void onDone(int open,int closed,int filtered,int errors,long elapsedMs) {
+                        out.append("\nAbertas ").append(open).append(" • fechadas ").append(closed)
+                           .append(" • sem resposta ").append(filtered);
+                        if(errors>0) out.append(" • erros ").append(errors);
+                        out.append(" • ").append(elapsedMs).append(" ms");
+                    }
+                    @Override public void onError(Exception e) { }
+                };
+                java.util.concurrent.atomic.AtomicBoolean cancel=new java.util.concurrent.atomic.AtomicBoolean(false);
+                Thread scan = udp
+                        ? PortScan.scanUdp(address, ports, 700, Math.min(24, Math.max(1, ports.size())), listener, cancel)
+                        : PortScan.scanTcp(network.getSocketFactory(), address, ports, 900, Math.min(64, Math.max(1, ports.size())), listener, cancel);
+                scan.join();
+            } catch(Exception e) {
+                error="Não foi possível concluir: "+e.getClass().getSimpleName()+" • "+e.getMessage();
+            }
+            final String text=error!=null?error:out.toString();
+            runOnUiThread(()->{ busy=false; display(text); });
+        });
+    }
+
+    private void showTrafficDialog(final String host) {
+        final int port=8080;
+        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20),dp(4),dp(20),0);
+        TextView target=text("Alvo: "+host+":"+port,13); target.setTextColor(c.textSecondary);
+        box.addView(target,new LinearLayout.LayoutParams(-1,-2));
+        EditText size=input("Tamanho do teste (MB)","20"); body.removeView(size); box.addView(size);
+        EditText rate=input("Teto em Mbps (0 = máximo)","0"); body.removeView(rate); box.addView(rate);
+        final Spinner proto=new Spinner(this);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"TCP","UDP"});
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        proto.setAdapter(adapter); box.addView(proto,new LinearLayout.LayoutParams(-1,-2));
+        new AlertDialog.Builder(this)
+            .setTitle("Gerar tráfego de teste")
+            .setView(box)
+            .setPositiveButton("Iniciar",(d,w)->{
+                long bytes=parseNumber(size.getText().toString(),20)*1024L*1024L;
+                int rateMbps=(int)parseNumber(rate.getText().toString(),0);
+                runTraffic(host,port,proto.getSelectedItemPosition()==1,bytes,rateMbps);
+            })
+            .setNegativeButton("Cancelar",null)
+            .show();
+    }
+
+    private long parseNumber(String value,long fallback) {
+        try { return Math.max(0,Long.parseLong(value.trim())); } catch(Exception e) { return fallback; }
+    }
+
+    private void runTraffic(final String host,final int port,final boolean udp,final long totalBytes,final int rateMbps) {
+        if(busy) { Toast.makeText(this,"Aguarde o teste atual terminar.",Toast.LENGTH_SHORT).show(); return; }
+        busy=true; result.setVisibility(View.VISIBLE);
+        result.setText(String.format(Locale.US,"Gerando %s • %s para %s:%d…",udp?"UDP":"TCP",TrafficGen.human(totalBytes),host,port));
+        worker.execute(()-> {
+            final long[] sent={0}; final long[] elapsed={0}; final double[] speed={0};
+            final String[] detail={""}; final Exception[] failure={null};
+            try {
+                Network network=cm.getActiveNetwork(); if(network==null) throw new IOException("Sem rede ativa");
+                final InetAddress address=network.getAllByName(host)[0];
+                final long[] lastPaint={0};
+                TrafficGen.Listener listener=new TrafficGen.Listener() {
+                    @Override public void onProgress(long sentBytes,long elapsedMs,double mbps) {
+                        long now=System.currentTimeMillis();
+                        if(now-lastPaint[0]<250) return;
+                        lastPaint[0]=now;
+                        final String text=String.format(Locale.US,"Enviados %s • %.1f Mbps • %.1f s",
+                                TrafficGen.human(sentBytes),mbps,elapsedMs/1000d);
+                        runOnUiThread(()->{ if(!isDestroyed()) result.setText(text); });
+                    }
+                    @Override public void onDone(long sentBytes,long elapsedMs,double mbps,String info) {
+                        sent[0]=sentBytes; elapsed[0]=elapsedMs; speed[0]=mbps; detail[0]=info;
+                    }
+                    @Override public void onError(Exception e) { failure[0]=e; }
+                };
+                java.util.concurrent.atomic.AtomicBoolean cancel=new java.util.concurrent.atomic.AtomicBoolean(false);
+                Thread gen = udp
+                        ? TrafficGen.udp(address,port,totalBytes,1200,rateMbps,listener,cancel)
+                        : TrafficGen.tcp(network.getSocketFactory(),address,port,totalBytes,rateMbps,listener,cancel);
+                gen.join();
+            } catch(Exception e) {
+                failure[0]=e;
+            }
+            final String text;
+            if(failure[0]!=null) {
+                text="Falhou: "+failure[0].getClass().getSimpleName()+" • "+failure[0].getMessage();
+            } else {
+                text=String.format(Locale.US,"%s • %s em %.1f s • %.1f Mbps",
+                        detail[0],TrafficGen.human(sent[0]),elapsed[0]/1000d,speed[0]);
+            }
+            runOnUiThread(()->{ busy=false; display(text); });
+        });
     }
     private String discover() throws Exception {
         Network network=cm.getActiveNetwork(); if(network==null) throw new IOException("Sem rede ativa");
@@ -2772,7 +2944,247 @@ public class MainActivity extends Activity {
             if(routerWeb!=null&&routerWeb.canGoBack()) routerWeb.goBack(); else show(4);
             return;
         }
+        if(tab==8) { show(2); return; } // teste de velocidade → Testes
+        if(tab==9) { show(3); return; } // sinal por cômodo → Varredura
         super.onBackPressed();
+    }
+
+    // ---------- Teste de velocidade (Brasil Banda Larga, dentro do app) ----------
+
+    private static final String SPEED_TEST_URL="https://www.brasilbandalarga.com.br/";
+    private android.webkit.WebView speedWeb;
+    private View speedTestPage() {
+        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout actions=new LinearLayout(this);
+        Button back=new Button(this); back.setText("‹  Voltar aos testes"); styleButton(back,false); back.setOnClickListener(v->show(2));
+        Button reload=new Button(this); reload.setText("Recarregar"); styleButton(reload,false);
+        reload.setOnClickListener(v->{ if(speedWeb!=null) speedWeb.loadUrl(SPEED_TEST_URL); });
+        LinearLayout.LayoutParams half=new LinearLayout.LayoutParams(0,-2,1); half.rightMargin=dp(8);
+        actions.addView(back,half); actions.addView(reload,new LinearLayout.LayoutParams(0,-2,1));
+        box.addView(actions);
+        TextView status=text("Mede pela rede em uso agora (Wi-Fi ou dados móveis). O resultado fica na página do medidor; sair desta tela encerra o teste.",12);
+        status.setTextColor(c.textSecondary); status.setPadding(0,dp(6),0,0); box.addView(status);
+        speedWeb=new android.webkit.WebView(this);
+        android.webkit.WebSettings s=speedWeb.getSettings();
+        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setUseWideViewPort(true); s.setLoadWithOverviewMode(true);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        // O site entrega a celulares Android só a página "baixe o app"; o medidor web aparece para computador.
+        // Apresenta-se como Chrome no Linux (mesma versão do WebView) para receber o medidor.
+        java.util.regex.Matcher chrome=java.util.regex.Pattern.compile("Chrome/[\\d.]+").matcher(s.getUserAgentString());
+        s.setUserAgentString("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            +(chrome.find()?chrome.group():"Chrome/130.0.0.0")+" Safari/537.36");
+        speedWeb.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView view,android.webkit.WebResourceRequest request) {
+                // Medidor e seus servidores ficam aqui dentro; outros links (redes sociais, lojas) abrem no navegador.
+                String host=request.getUrl().getHost();
+                if(host!=null&&(host.endsWith("brasilbandalarga.com.br")||host.endsWith("eaq.org.br")||host.endsWith("medidor.eaq.org.br"))) return false;
+                openExternal(request.getUrl().toString(),null);
+                return true;
+            }
+            @Override public void onReceivedError(android.webkit.WebView view,android.webkit.WebResourceRequest request,android.webkit.WebResourceError error) {
+                if(request.isForMainFrame()) status.setText("Não foi possível abrir o medidor: "+error.getDescription()+". Confira a internet e toque em Recarregar.");
+            }
+        });
+        speedWeb.loadUrl(SPEED_TEST_URL);
+        android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+        frame.setBackground(roundRect(Color.WHITE,dp(14),c.border)); frame.setClipToOutline(true); frame.setPadding(dp(1),dp(1),dp(1),dp(1));
+        frame.addView(speedWeb,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,0,1); lp.topMargin=dp(8); lp.bottomMargin=dp(8);
+        box.addView(frame,lp);
+        return box;
+    }
+    private void leaveSpeedTest() {
+        if(speedWeb!=null) { speedWeb.stopLoading(); speedWeb.loadUrl("about:blank"); speedWeb.destroy(); speedWeb=null; }
+    }
+
+    // ---------- Sinal por cômodo ----------
+
+    /** Uma medição do Wi-Fi conectado num ponto do imóvel. */
+    private static final class RoomPoint {
+        String name, ssid, bssid, apLabel, band, latency="medindo…";
+        int rssi, rx, tx, channel;
+        long at;
+    }
+    /** Medições da sessão (somem ao fechar o app; o resumo fica no relatório). */
+    private final List<RoomPoint> roomPoints=new ArrayList<>();
+    /** Últimas leituras de RSSI (1 por segundo) para tirar a média ao adicionar um ponto. */
+    private final ArrayDeque<Integer> roomSamples=new ArrayDeque<>();
+    private Runnable roomTicker;
+    private LinearLayout roomList;
+    private RoomChart roomChart;
+
+    @SuppressWarnings("deprecation") private void addRoomSurveyUi() {
+        button("‹  Voltar à varredura",()->show(3));
+        primary(button("RSSI na câmera (AR)",()->startActivity(new Intent(this,WifiArActivity.class))));
+        // Leitura ao vivo do Wi-Fi conectado.
+        LinearLayout live=new LinearLayout(this); live.setOrientation(LinearLayout.VERTICAL);
+        live.setPadding(dp(14),dp(10),dp(14),dp(10)); live.setBackground(roundRect(c.surface,dp(14),c.border));
+        LinearLayout liveTop=new LinearLayout(this); liveTop.setGravity(Gravity.CENTER_VERTICAL);
+        TextView liveSsid=text("—",16); liveSsid.setTypeface(null,android.graphics.Typeface.BOLD); liveSsid.setPadding(0,0,0,0);
+        TextView liveSignal=text("—",26); liveSignal.setTypeface(null,android.graphics.Typeface.BOLD); liveSignal.setPadding(0,0,0,0);
+        liveTop.addView(liveSsid,new LinearLayout.LayoutParams(0,-2,1)); liveTop.addView(liveSignal);
+        TextView liveInfo=text("",13); liveInfo.setTextColor(c.textSecondary); liveInfo.setPadding(0,0,0,0);
+        live.addView(liveTop); live.addView(liveInfo);
+        LinearLayout.LayoutParams liveLp=new LinearLayout.LayoutParams(-1,-2); liveLp.topMargin=dp(8); body.addView(live,liveLp);
+
+        // Nome do ponto + Adicionar.
+        LinearLayout addRow=new LinearLayout(this); addRow.setGravity(Gravity.CENTER_VERTICAL);
+        EditText name=input("Cômodo (ex.: Sala, Quarto 1)","");
+        Button add=primary(button("Adicionar",()->{}));
+        body.removeView(name); body.removeView(add);
+        addRow.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams addLp=new LinearLayout.LayoutParams(-2,-2); addLp.leftMargin=dp(8); addRow.addView(add,addLp);
+        LinearLayout.LayoutParams rowLp=new LinearLayout.LayoutParams(-1,-2); rowLp.topMargin=dp(8); body.addView(addRow,rowLp);
+        add.setOnClickListener(v->{ addRoomPoint(name.getText().toString().trim()); name.setText(""); });
+        note("Vá até cada cômodo, espere uns 3 segundos o sinal estabilizar e toque em Adicionar. A medição usa o Wi-Fi conectado; em rede mesh, o ponto de acesso mostra em qual equipamento o aparelho estava.");
+
+        roomChart=new RoomChart();
+        LinearLayout.LayoutParams chartLp=new LinearLayout.LayoutParams(-1,dp(190)); chartLp.topMargin=dp(8);
+        roomChart.setBackground(roundRect(c.surface,dp(14),c.border)); body.addView(roomChart,chartLp);
+        roomList=new LinearLayout(this); roomList.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams listLp=new LinearLayout.LayoutParams(-1,-2); listLp.topMargin=dp(8); body.addView(roomList,listLp);
+        renderRoomPoints();
+        button("Limpar medições",()->{
+            if(roomPoints.isEmpty()) return;
+            new AlertDialog.Builder(this).setTitle("Limpar medições?").setMessage("Os "+roomPoints.size()+" pontos desta sessão serão apagados. O que já foi para o relatório continua lá.")
+                .setPositiveButton("Limpar",(d,w)->{ roomPoints.clear(); renderRoomPoints(); }).setNegativeButton("Cancelar",null).show();
+        });
+
+        // Atualiza a leitura ao vivo a cada segundo enquanto esta tela estiver aberta.
+        roomSamples.clear();
+        if(roomTicker!=null) handler.removeCallbacks(roomTicker);
+        roomTicker=new Runnable() { @Override public void run() {
+            if(tab!=9||isDestroyed()) return;
+            WifiInfo wi=wm==null?null:wm.getConnectionInfo();
+            if(wi==null||wi.getFrequency()<=0) {
+                liveSsid.setText("Sem Wi-Fi conectado"); liveSignal.setText("—"); liveSignal.setTextColor(c.textMuted);
+                liveInfo.setText("Conecte ao Wi-Fi que vai medir.");
+            } else {
+                int rssi=wi.getRssi();
+                roomSamples.addLast(rssi); while(roomSamples.size()>3) roomSamples.removeFirst();
+                String ssid=wi.getSSID()==null||wi.getSSID().equals("<unknown ssid>")?"Wi-Fi conectado":wi.getSSID().replace("\"","");
+                liveSsid.setText(ssid); liveSignal.setText(rssi+" dBm"); liveSignal.setTextColor(signalColor(rssi));
+                liveInfo.setText("↓ "+wi.getRxLinkSpeedMbps()+"  ↑ "+wi.getTxLinkSpeedMbps()+" Mbps · "+wifiBand(wi.getFrequency())+" · Canal "+channel(wi.getFrequency())
+                    +"\nPonto de acesso: "+accessPointLabel(wi.getBSSID()));
+            }
+            handler.postDelayed(this,1000);
+        }};
+        handler.post(roomTicker);
+    }
+    /** Equipamento do BSSID: modelo/fabricante pelo WPS da varredura Wi-Fi, ou o próprio BSSID. */
+    private String accessPointLabel(String bssid) {
+        if(bssid==null||bssid.equals("02:00:00:00:00:00")) return "não informado (permita a localização)";
+        for(ScanResult ap:wifiNetworks) if(bssid.equalsIgnoreCase(ap.BSSID)) {
+            WpsInfo w=wpsOf(ap);
+            String label=w==null?"":w.label();
+            return label.isEmpty()?bssid:label+" · "+bssid;
+        }
+        return bssid;
+    }
+    @SuppressWarnings("deprecation") private void addRoomPoint(String name) {
+        WifiInfo wi=wm==null?null:wm.getConnectionInfo();
+        if(wi==null||wi.getFrequency()<=0) { Toast.makeText(this,"Conecte ao Wi-Fi antes de medir.",Toast.LENGTH_LONG).show(); return; }
+        RoomPoint p=new RoomPoint();
+        p.name=name.isEmpty()?"Ponto "+(roomPoints.size()+1):name;
+        int sum=0; for(int r:roomSamples) sum+=r;
+        p.rssi=roomSamples.isEmpty()?wi.getRssi():Math.round((float)sum/roomSamples.size()); // média dos últimos 3 s
+        p.rx=wi.getRxLinkSpeedMbps(); p.tx=wi.getTxLinkSpeedMbps();
+        p.band=wifiBand(wi.getFrequency()); p.channel=channel(wi.getFrequency());
+        p.ssid=wi.getSSID()==null?"":wi.getSSID().replace("\"","");
+        p.bssid=wi.getBSSID(); p.apLabel=accessPointLabel(wi.getBSSID()); p.at=System.currentTimeMillis();
+        roomPoints.add(p);
+        renderRoomPoints();
+        // Latência até o gateway (IPv4), medida em segundo plano.
+        probes.execute(()-> {
+            String[] r=measureLatency(null,false);
+            runOnUiThread(()-> {
+                p.latency=r[1];
+                report.append("\n[ ").append(new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss",Locale.getDefault()).format(new Date(p.at))).append(" ] Sinal por cômodo\n")
+                    .append(p.name).append(": ").append(p.rssi).append(" dBm · ↓").append(p.rx).append(" ↑").append(p.tx).append(" Mbps · ")
+                    .append(p.band).append(" canal ").append(p.channel).append(" · gateway ").append(p.latency).append(" · ").append(p.ssid).append(" · AP ").append(p.apLabel).append('\n');
+                if(tab==9&&!isDestroyed()) renderRoomPoints();
+            });
+        });
+    }
+    private void renderRoomPoints() {
+        if(roomList==null) return;
+        roomList.removeAllViews();
+        if(roomChart!=null) roomChart.invalidate();
+        if(roomPoints.isEmpty()) {
+            TextView empty=text("Nenhum ponto medido ainda.",13); empty.setTextColor(c.textMuted); empty.setPadding(dp(4),dp(4),0,dp(4));
+            roomList.addView(empty); return;
+        }
+        LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14),dp(4),dp(10),dp(4)); card.setBackground(roundRect(c.surface,dp(14),c.border));
+        for(int i=0;i<roomPoints.size();i++) {
+            RoomPoint p=roomPoints.get(i);
+            if(i>0) { View line=new View(this); line.setBackgroundColor(c.divider); card.addView(line,new LinearLayout.LayoutParams(-1,dp(1))); }
+            LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(0,dp(6),0,dp(6));
+            LinearLayout info=new LinearLayout(this); info.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView pname=text((i+1)+". "+p.name,15); pname.setTypeface(null,android.graphics.Typeface.BOLD); pname.setPadding(0,0,0,0);
+            TextView signal=text(p.rssi+" dBm",15); signal.setTypeface(null,android.graphics.Typeface.BOLD); signal.setTextColor(signalColor(p.rssi)); signal.setPadding(0,0,0,0);
+            top.addView(pname,new LinearLayout.LayoutParams(0,-2,1)); top.addView(signal);
+            TextView details=text("↓ "+p.rx+"  ↑ "+p.tx+" Mbps · "+p.band+" · Canal "+p.channel+" · Gateway "+p.latency,13);
+            details.setTextColor(c.textSecondary); details.setPadding(0,0,0,0);
+            TextView ap=text("AP "+p.apLabel,11); ap.setTextColor(c.textMuted); ap.setPadding(0,0,0,0);
+            info.addView(top); info.addView(details); info.addView(ap);
+            TextView remove=text("×",22); remove.setTextColor(c.textMuted); remove.setPadding(dp(12),0,dp(4),0);
+            remove.setContentDescription("Remover "+p.name);
+            final RoomPoint target=p;
+            remove.setOnClickListener(v->{ roomPoints.remove(target); renderRoomPoints(); });
+            row.addView(info,new LinearLayout.LayoutParams(0,-2,1)); row.addView(remove);
+            card.addView(row);
+        }
+        roomList.addView(card);
+    }
+    /** Gráfico do sinal ao longo dos pontos medidos, com faixas de qualidade (como o percurso do UniFi). */
+    private final class RoomChart extends View {
+        private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        RoomChart() { super(MainActivity.this); }
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            float w=getWidth(), h=getHeight(), left=dp(40), right=w-dp(14), top=dp(14), bottom=h-dp(30);
+            float maxDb=-30, minDb=-90;
+            // Faixas: bom (≥ -60), regular (-60 a -70), fraco (< -70).
+            int[][] bands={{-30,-60,c.good},{-60,-70,c.warn},{-70,-90,c.bad}};
+            for(int[] b:bands) {
+                float y1=top+(maxDb-b[0])/(maxDb-minDb)*(bottom-top), y2=top+(maxDb-b[1])/(maxDb-minDb)*(bottom-top);
+                paint.setStyle(android.graphics.Paint.Style.FILL); paint.setColor((b[2]&0x00ffffff)|0x1f000000);
+                canvas.drawRect(left,y1,right,y2,paint);
+            }
+            paint.setTextSize(dp(10)); paint.setColor(c.textMuted);
+            for(int db=-30;db>=-90;db-=10) { float y=top+(maxDb-db)/(maxDb-minDb)*(bottom-top); canvas.drawText(String.valueOf(db),dp(6),y+dp(4),paint); }
+            int n=roomPoints.size();
+            if(n==0) {
+                paint.setTextSize(dp(12)); paint.setColor(c.textMuted);
+                String msg="O gráfico aparece ao adicionar pontos";
+                canvas.drawText(msg,(w-paint.measureText(msg))/2,(top+bottom)/2,paint);
+                return;
+            }
+            float step=n==1?0:(right-left-dp(24))/(n-1);
+            float[] xs=new float[n], ys=new float[n];
+            for(int i=0;i<n;i++) {
+                int rssi=Math.max((int)minDb,Math.min((int)maxDb,roomPoints.get(i).rssi));
+                xs[i]=n==1?(left+right)/2:left+dp(12)+i*step;
+                ys[i]=top+(maxDb-rssi)/(maxDb-minDb)*(bottom-top);
+            }
+            paint.setStyle(android.graphics.Paint.Style.STROKE); paint.setStrokeWidth(dp(2)); paint.setColor(c.link);
+            for(int i=1;i<n;i++) canvas.drawLine(xs[i-1],ys[i-1],xs[i],ys[i],paint);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            for(int i=0;i<n;i++) {
+                RoomPoint p=roomPoints.get(i);
+                paint.setColor(signalColor(p.rssi)); canvas.drawCircle(xs[i],ys[i],dp(5),paint);
+                paint.setColor(c.text); paint.setTextSize(dp(10));
+                String v=String.valueOf(p.rssi); canvas.drawText(v,xs[i]-paint.measureText(v)/2,ys[i]-dp(8),paint);
+                // Nome curto sob o ponto (número + início do nome).
+                paint.setColor(c.textSecondary);
+                String label=(i+1)+" "+(p.name.length()>10?p.name.substring(0,9)+"…":p.name);
+                if(n>6) label=String.valueOf(i+1);
+                float tw=paint.measureText(label);
+                canvas.drawText(label,Math.max(0,Math.min(w-tw,xs[i]-tw/2)),h-dp(10),paint);
+            }
+        }
     }
     @Override protected void onPause() {
         super.onPause();

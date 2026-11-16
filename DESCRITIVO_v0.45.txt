@@ -1,0 +1,21 @@
+v0.45 — Speedtest CLI Android: mede velocidade contra o servidor Claro, dentro do app
+
+- Aba Testes: novo botão "Speedtest CLI Android" mede latência, download e upload contra o
+  servidor Claro da cidade, sem abrir o app da Ookla e sem sair do app.
+- Tela com lista das 30 cidades/servidores Claro e opção "Usar minha localização" para escolher o
+  servidor mais próximo (quando a permissão de localização já estiver concedida).
+- Resultado no mesmo formato JSON do Speedtest CLI, com botão para copiar.
+- Por que não usar o binário do CLI: o Android mata o processo de app por seccomp (SIGSYS). O
+  medidor é Java e usa os mesmos servidores (endpoints /speedtest/latency.txt, /download e
+  /speedtest/upload.php).
+- Referência medida em Wi-Fi 6 contra o servidor FLN (id 16338): app 759/660 Mbps (↓/↑) contra
+  814/670 Mbps do CLI oficial.
+
+- Speedtest CLI Android mais leve: download e upload terminam assim que a velocidade média
+  estabiliza (variação de até 4% em 2 s, depois de no mínimo 3 s medindo); 10 s e 8 s viram limite
+  máximo. Em link estável gasta menos dados e tempo; se a velocidade ainda está subindo, usa o
+  tempo inteiro para não medir abaixo do real.
+- Latência: as 10 requisições usam a mesma conexão (keep-alive), medindo só a ida e volta.
+- As threads de download/upload só somam bytes; o progresso é calculado a cada 250 ms por quem
+  acompanha a etapa (menos trabalho por pacote recebido).
+- Tela "RSSI na câmera" não pode mais ser aberta por outros apps (exported=false).

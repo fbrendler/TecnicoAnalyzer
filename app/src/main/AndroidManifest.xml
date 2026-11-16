@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+    <!-- RSSI na câmera (mapa de calor estilo Signal Mapper). -->
+    <uses-permission android:name="android.permission.CAMERA" />
     <!-- Instalar a atualização baixada da página pública (o Android pede liberação uma vez). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
@@ -25,6 +27,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".WifiArActivity" android:exported="false" android:label="RSSI na câmera" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".SpeedtestClaroActivity" android:exported="false" android:label="Speedtest CLI Android" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
