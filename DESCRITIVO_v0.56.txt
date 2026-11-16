@@ -1,0 +1,17 @@
+Técnico Analyzer 0.56 (versionCode 47)
+
+MENU
+• O botão "Calculadora HFC" passa a se chamar "Calculadoras" (HFC e G-PON).
+• Ao tocar, abre a tela Calculadoras, onde o técnico escolhe a tecnologia: Calculadora HFC ou Calculadora G-PON.
+• Voltar de uma calculadora retorna à tela Calculadoras; voltar dela retorna ao menu.
+
+NOVA CALCULADORA G-PON
+• Da NAP/DIO à ONT no cliente, em 1490 nm (downstream).
+• Entradas: potência RX na NAP/DIO (dBm) e distância da fibra (m); atenuação fixa de 0,00023 dB/m.
+• Passivos: divisor 1:2 (3,5 dB, um por instalação), cordão óptico (1,0–1,6 dB), conector óptico (0,5–0,8 dB) e PTO (0 dB).
+• Resultado: perdas da fibra, do divisor e dos passivos, perda total e faixa estimada de RX na ONT (melhor e pior caso), comparada às faixas de referência (NAP/DIO −25 a 0 dBm; ONT −27 a −8 dBm).
+• Embarcada no app (cópia da versão 0.71 de gpon-calculator-fbrendler.pages.dev): funciona sem internet, no layout de celular e com o mesmo visual da HFC (cabeçalho do app, botão Limpar, Relatar problema e Página do projeto, que abrem no navegador).
+• Os valores digitados ficam guardados ao trocar de tela ou girar o aparelho.
+
+Observação
+• É uma calculadora: estima a potência a partir dos valores informados; não mede sinal óptico.

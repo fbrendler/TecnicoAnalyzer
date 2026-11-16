@@ -190,8 +190,8 @@ public class MainActivity extends Activity {
         themeToggle.setOnClickListener(v->toggleTheme());
         header.addView(themeToggle);
         page.addView(header);
-        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre","Calculadora HFC","Configuração do roteador","Teste de velocidade","Sinal por cômodo","Menu de ferramentas","VoIP"};
-        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute, portas TCP/UDP e tráfego","Dispositivos na rede local","Etiqueta do roteador, QR Code Wi-Fi e texto","Versão, novidades e privacidade","RG6 / RG11 · Divisores · DCs","Página de acesso com login da etiqueta","Brasil Banda Larga · medidor oficial (EAQ/Anatel)","Medições de Wi-Fi em cada ponto do imóvel","Escolha uma área para continuar","Consulta de número · ABR Telecom"};
+        String[] titles={"Informações","Wi-Fi","Testes de rede","Varredura","Câmera","Sobre","Calculadora HFC","Configuração do roteador","Teste de velocidade","Sinal por cômodo","Menu de ferramentas","VoIP","Calculadora G-PON","Calculadoras"};
+        String[] subtitles={"Aparelho, conexão ativa e relatório","Espectro, canais e fatores de velocidade","Latência, ping, traceroute, portas TCP/UDP e tráfego","Dispositivos na rede local","Etiqueta do roteador, QR Code Wi-Fi e texto","Versão, novidades e privacidade","RG6 / RG11 · Divisores · DCs","Página de acesso com login da etiqueta","Brasil Banda Larga · medidor oficial (EAQ/Anatel)","Medições de Wi-Fi em cada ponto do imóvel","Escolha uma área para continuar","Consulta de número · ABR Telecom","Da NAP/DIO à ONT no cliente · 1490 nm","Escolha a tecnologia"};
         TextView title=text(titles[index],26); title.setTypeface(null,android.graphics.Typeface.BOLD); title.setPadding(0,dp(8),0,0);
         TextView subtitle=text(subtitles[index],13); subtitle.setTextColor(c.textSecondary); subtitle.setPadding(0,0,0,dp(8));
         if(index==0||index==1) {
@@ -219,15 +219,29 @@ public class MainActivity extends Activity {
         hint.setPadding(dp(2),0,0,dp(16));
         body.addView(hint);
 
-        String[][] items={
+        addNavCards(new String[][]{
             {"⌂","Informações","Aparelho, conexão e relatório", "0"},
             {"◉","Wi-Fi","Sinal, canais e espectro", "1"},
             {"↗","Testes","Ping, rota, portas e velocidade", "2"},
             {"⌕","Varredura","Dispositivos da rede local", "3"},
             {"▣","Câmera","Etiqueta, QR Code e texto", "4"},
-            {"＋","Calculadora HFC","Cabos, divisores e níveis", "6"},
+            {"＋","Calculadoras","HFC e G-PON", "13"},
             {"\u260F\uFE0E","VoIP","Consulta de número · ABR Telecom", "11"}
-        };
+        });
+    }
+    /** Tela Calculadoras: o técnico escolhe a tecnologia (HFC ou G-PON). */
+    private void addCalculatorsHome() {
+        TextView hint=text("Selecione a calculadora. As duas funcionam sem internet.",14);
+        hint.setTextColor(c.textSecondary);
+        hint.setPadding(dp(2),dp(4),0,dp(16));
+        body.addView(hint);
+        addNavCards(new String[][]{
+            {"≋","Calculadora HFC","RG6 / RG11 · Divisores · DCs", "6"},
+            {"◎","Calculadora G-PON","NAP/DIO → ONT · Passivos ópticos", "12"}
+        });
+    }
+    /** Grade de cartões de navegação (menu principal e Calculadoras). */
+    private void addNavCards(String[][] items) {
         int widthDp=getResources().getConfiguration().screenWidthDp;
         int columns=widthDp>=900?3:widthDp>=600?2:1;
         android.widget.GridLayout grid=new android.widget.GridLayout(this);
@@ -464,6 +478,11 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.56",
+            "O botão \"Calculadora HFC\" do menu passa a se chamar \"Calculadoras\": dentro dele o técnico escolhe HFC ou G-PON.\n"
+            +"Nova Calculadora G-PON (da NAP/DIO à ONT, 1490 nm): potência na origem, distância da fibra, divisor 1:2, cordões, conectores e PTO, "
+            +"com a faixa estimada de RX na ONT e a comparação com as faixas de referência. Funciona sem internet, no layout de celular, igual à HFC.\n"
+            +"Voltar de uma calculadora retorna à tela Calculadoras."},
         {"0.55",
             "VoIP na parte de baixo do menu: atalho para a consulta pública de numeração da ABR Telecom "
             +"(consultanumero.abrtelecom.com.br), que mostra a operadora atual do número e se ele foi portado. "
@@ -1564,18 +1583,18 @@ public class MainActivity extends Activity {
             v.setPadding(dp(16)+bars.left,dp(12)+bars.top,dp(16)+bars.right,dp(8)+bars.bottom); return insets;
         });
         addHeader(index);
-        if(index==10) {
+        if(index==10||index==13) {
             ScrollView menuScroll=new ScrollView(this); menuScroll.setFillViewport(true); menuScroll.setVerticalScrollBarEnabled(false);
             body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(0,dp(4),0,dp(20));
             menuScroll.addView(body);
             page.addView(menuScroll,new LinearLayout.LayoutParams(-1,0,1));
             setContentView(page);
-            addMenuHome();
+            if(index==13) addCalculatorsHome(); else addMenuHome();
             return;
         }
-        if(index==6||index==7||index==8) {
+        if(index==6||index==7||index==8||index==12) {
             // Calculadora, página do roteador e teste de velocidade rolam dentro do WebView; sem ScrollView nem puxar para atualizar.
-            page.addView(index==6?hfcCalculator():index==7?routerPage():speedTestPage(),new LinearLayout.LayoutParams(-1,0,1));
+            page.addView(index==6?hfcCalculator():index==12?gponCalculator():index==7?routerPage():speedTestPage(),new LinearLayout.LayoutParams(-1,0,1));
             addBottomNav(index);
             setContentView(page);
             return;
@@ -1721,31 +1740,43 @@ public class MainActivity extends Activity {
             else handler.post(()->startDeviceScan(false));
         }
     }
-    // ---------- Calculadora HFC (assets/hfc/index.html, cópia de github.com/fbrendler/calculadora-hfc) ----------
+    // ---------- Calculadoras HFC e G-PON (assets/hfc e assets/gpon) ----------
+    // HFC: cópia de github.com/fbrendler/calculadora-hfc; G-PON: cópia de github.com/fbrendler/gpon-calculator-fbrendler.
+    // Ambas embarcadas no APK (funcionam sem internet) com o layout mobile e o visual do app.
 
-    /** Mantida entre trocas de aba para não perder os valores digitados. */
-    private android.webkit.WebView hfcWeb;
+    /** Mantidas entre trocas de aba para não perder os valores digitados. */
+    private android.webkit.WebView hfcWeb, gponWeb;
     private android.view.View hfcCalculator() {
-        if(hfcWeb==null) {
-            hfcWeb=new android.webkit.WebView(this);
-            hfcWeb.getSettings().setJavaScriptEnabled(true);
-            hfcWeb.getSettings().setDomStorageEnabled(true);
-            hfcWeb.setBackgroundColor(Color.parseColor("#f7f7f7"));
-            hfcWeb.setWebViewClient(new android.webkit.WebViewClient() {
-                @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView view,android.webkit.WebResourceRequest request) {
-                    String url=request.getUrl().toString();
-                    if(url.startsWith("file:///android_asset/")) return false;
-                    openExternal(url,null); // Relatar problema / página do projeto abrem no navegador
-                    return true;
-                }
-            });
-            hfcWeb.loadUrl("file:///android_asset/hfc/index.html");
-        } else if(hfcWeb.getParent() instanceof android.view.ViewGroup parent) parent.removeView(hfcWeb);
-        hfcWeb.setBackground(null);
+        if(hfcWeb==null) hfcWeb=calculatorWebView("hfc");
+        return calculatorFrame(hfcWeb);
+    }
+    private android.view.View gponCalculator() {
+        if(gponWeb==null) gponWeb=calculatorWebView("gpon");
+        return calculatorFrame(gponWeb);
+    }
+    private android.webkit.WebView calculatorWebView(String folder) {
+        android.webkit.WebView web=new android.webkit.WebView(this);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.setBackgroundColor(Color.parseColor("#f7f7f7"));
+        web.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView view,android.webkit.WebResourceRequest request) {
+                String url=request.getUrl().toString();
+                if(url.startsWith("file:///android_asset/")) return false;
+                openExternal(url,null); // Relatar problema / página do projeto abrem no navegador
+                return true;
+            }
+        });
+        web.loadUrl("file:///android_asset/"+folder+"/index.html");
+        return web;
+    }
+    private android.view.View calculatorFrame(android.webkit.WebView web) {
+        if(web.getParent() instanceof android.view.ViewGroup parent) parent.removeView(web);
+        web.setBackground(null);
         android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
         frame.setBackground(roundRect(Color.parseColor("#f7f7f7"),dp(14),c.border));
         frame.setClipToOutline(true); frame.setPadding(dp(1),dp(1),dp(1),dp(1));
-        frame.addView(hfcWeb,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        frame.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-1); lp.bottomMargin=dp(8);
         frame.setLayoutParams(lp);
         return frame;
@@ -3173,14 +3204,15 @@ public class MainActivity extends Activity {
         },3000);
     }
     @Override public void onBackPressed() {
-        if(tab==11) { show(10); return; }
+        if(tab==11||tab==13) { show(10); return; }
+        if(tab==6||tab==12) { show(13); return; } // calculadora → Calculadoras
         if(tab==7) {
             if(routerWeb!=null&&routerWeb.canGoBack()) routerWeb.goBack(); else show(4);
             return;
         }
         if(tab==8) { show(2); return; } // teste de velocidade → Testes
         if(tab==9) { show(3); return; } // sinal por cômodo → Varredura
-        if(tab>=0&&tab<=6) { show(10); return; }
+        if(tab>=0&&tab<=5) { show(10); return; }
         super.onBackPressed();
     }
 
