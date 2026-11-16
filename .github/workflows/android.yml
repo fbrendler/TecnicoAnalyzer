@@ -12,11 +12,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      # O runner ubuntu-latest já traz o Android SDK. A action android-actions/setup-android@v3
+      # falha porque ainda tenta instalar o pacote "tools", removido do SDK atual.
+      - name: Android SDK (pré-instalado no runner)
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Compilar e executar testes unitários
         run: gradle :app:assembleDebug :app:testDebugUnitTest
       - name: Lint (não bloqueia o APK; relatório publicado abaixo)
