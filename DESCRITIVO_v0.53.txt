@@ -1,0 +1,4 @@
+Técnico Analyzer 0.53 (versionCode 44)
+Menu de ferramentas: os cartões deixam de ter altura fixa de 92 dp. Com título 17sp + texto de apoio 13sp + padding do texto, o conteúdo passava da altura do cartão e o Android espremia o subtítulo, cortando as letras na base (visível no POCO X5 Pro, densidade 520 dpi).
+Agora o cartão cresce conforme o conteúdo, com altura mínima de 84 dp; título e texto de apoio ganharam limite de linhas e reticências, e o ícone e a seta foram levemente reduzidos para manter o alinhamento.
+Nenhuma outra tela foi alterada.

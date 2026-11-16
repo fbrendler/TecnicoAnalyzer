@@ -237,33 +237,40 @@ public class MainActivity extends Activity {
             LinearLayout card=new LinearLayout(this);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setPadding(dp(16),dp(16),dp(14),dp(16));
+            // Sem altura fixa: título 17sp + subtítulo 13sp + padding do texto passavam de 92dp
+            // e o LinearLayout espremia o subtítulo, cortando as letras na base.
+            card.setPadding(dp(14),dp(12),dp(12),dp(12));
+            card.setMinimumHeight(dp(84));
             card.setBackground(pressable(c.surface,c.border,dp(18)));
             card.setClickable(true);
             card.setFocusable(true);
-            TextView icon=text(items[i][0],26);
+            TextView icon=text(items[i][0],24);
             icon.setTextColor(c.accent);
             icon.setGravity(Gravity.CENTER);
-            card.addView(icon,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            card.addView(icon,new LinearLayout.LayoutParams(dp(44),dp(44)));
             LinearLayout labels=new LinearLayout(this);
             labels.setOrientation(LinearLayout.VERTICAL);
-            labels.setPadding(dp(14),0,0,0);
-            TextView title=text(items[i][1],17);
+            labels.setPadding(dp(12),0,0,0);
+            TextView title=text(items[i][1],16);
             title.setTypeface(null,android.graphics.Typeface.BOLD);
-            TextView detail=text(items[i][2],13);
+            title.setMaxLines(1);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView detail=text(items[i][2],12);
             detail.setTextColor(c.textSecondary);
-            labels.addView(title);
-            labels.addView(detail);
+            detail.setMaxLines(2);
+            detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            labels.addView(title,new LinearLayout.LayoutParams(-1,-2));
+            labels.addView(detail,new LinearLayout.LayoutParams(-1,-2));
             card.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            TextView arrow=text("›",26);
+            TextView arrow=text("›",24);
             arrow.setTextColor(c.textMuted);
-            card.addView(arrow);
+            card.addView(arrow,new LinearLayout.LayoutParams(-2,-2));
             card.setOnClickListener(v->show(targetTab));
             android.widget.GridLayout.LayoutParams lp=new android.widget.GridLayout.LayoutParams();
             lp.width=0;
-            lp.height=dp(92);
+            lp.height=android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
             lp.columnSpec=android.widget.GridLayout.spec(i%columns,1f);
-            lp.setMargins(dp(4),dp(4),dp(4),dp(8));
+            lp.setMargins(dp(4),dp(4),dp(4),dp(6));
             grid.addView(card,lp);
         }
         body.addView(grid,new LinearLayout.LayoutParams(-1,-2));
@@ -456,6 +463,8 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.53",
+            "Menu de ferramentas: os cartões deixam de ter altura fixa. O texto de apoio aparecia cortado na base em telas com densidade alta (como o POCO X5 Pro); agora o cartão cresce conforme o conteúdo."},
         {"0.52",
             "Navegação renovada: a barra inferior compacta saiu. O app inicia em um menu de ferramentas com cartões maiores; cada área abre seu conteúdo e oferece retorno ao menu. A grade se organiza em uma coluna no celular e em mais colunas em telas largas."},
         {"0.51",

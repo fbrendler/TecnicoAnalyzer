@@ -12,7 +12,7 @@ Capturas do POCO X5 Pro (Android 14); os endereços MAC (BSSID) foram cobertos.
 
 Ferramentas de campo do Fábio Brendler. Código Java, Android 11+ (API 30), interface em português e processamento local de fotos com ML Kit.
 
-**Versão atual: 0.52 (versionCode 43).** Navegação renovada: o app inicia em um menu de ferramentas com cartões para Informações, Wi-Fi, Testes, Varredura, Câmera e Calculadora HFC (uma coluna no celular, duas ou três em telas largas); a barra inferior compacta saiu e as telas internas voltam ao menu pelo cabeçalho ou pelo botão Voltar. Entram o Visual Trace e a correção do fechamento da aba Testes.
+**Versão atual: 0.53 (versionCode 44).** Menu de ferramentas com cartões que crescem conforme o conteúdo — na 0.52 o cartão tinha altura fixa e o texto de apoio era cortado na base em telas de densidade alta. Navegação: o app inicia no menu (Informações, Wi-Fi, Testes, Varredura, Câmera e Calculadora HFC; uma coluna no celular, duas ou três em telas largas), a barra inferior compacta saiu e as telas internas voltam ao menu pelo cabeçalho ou pelo botão Voltar. Inclui o Visual Trace (0.50) e a correção do fechamento da aba Testes (0.51).
 
 Build debug e release assinado compilados localmente com Gradle 9.6.0, AGP 9.5.1 e JDK 17. Ainda **não** houve homologação em aparelhos reais de campo: o roteiro está em `VALIDACAO.md`.
 
