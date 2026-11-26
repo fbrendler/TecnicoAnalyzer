@@ -1,0 +1,7 @@
+Técnico Analyzer 0.59 (versionCode 50)
+
+TELA INFORMAÇÕES · NOME DO APARELHO
+• O nome comercial do aparelho passa a ser localizado também em modelos recentes (ex.: SM-S938B aparece como Samsung Galaxy S25 Ultra).
+• Ordem de busca: nome informado pelo sistema → tabela embutida no app (Samsung recentes, funciona offline) → lista de aparelhos do Google Play.
+• A consulta online só roda quando o nome ainda é "marca + código", fora de dados móveis, no máximo uma vez a cada 7 dias; o resultado fica guardado no aparelho.
+• O link "Conferir na ficha técnica" usa o nome exibido na hora do toque.

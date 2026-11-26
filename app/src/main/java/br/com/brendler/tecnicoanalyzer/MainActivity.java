@@ -488,6 +488,10 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.59",
+            "Informações: o nome comercial do aparelho agora é localizado também para modelos recentes (ex.: SM-S938B vira Samsung Galaxy S25 Ultra). "
+            +"Quando o sistema não informa o nome, o app usa uma tabela embutida e, se o modelo ainda for desconhecido, consulta a lista de aparelhos do Google Play "
+            +"(uma vez, com Wi-Fi, guardando o resultado)."},
         {"0.58",
             "Calculadora HFC atualizada para a versão 0.34: o alerta de \"possível sinal desalinhado\" agora usa a faixa de TX do TAP de 36 a 43 dBmV "
             +"(antes 37 a 44), tanto no TX calculado quanto no TX medido."},
@@ -832,9 +836,13 @@ public class MainActivity extends Activity {
         // Sites de ficha técnica bloqueiam leitura automática: o link abre uma busca do Google (TudoCelular, GSMArena etc.).
         // Nome comercial + código do modelo evita confundir versões parecidas.
         String model=Build.MODEL==null?"":Build.MODEL.trim();
-        String query=(name.toLowerCase(Locale.ROOT).contains(model.toLowerCase(Locale.ROOT))?name:name+" "+model)+" ficha técnica";
         TextView spec=text("Conferir na ficha técnica ›",13); spec.setTextColor(c.link); spec.setPadding(0,dp(2),0,dp(4));
-        spec.setOnClickListener(v->openExternal("https://www.google.com/search?q="+Uri.encode(query),null));
+        spec.setOnClickListener(v->{ // lê o nome na hora do toque: a consulta online pode ter atualizado o título
+            String shown=heading.getText().toString();
+            String query=(shown.toLowerCase(Locale.ROOT).contains(model.toLowerCase(Locale.ROOT))?shown:shown+" "+model)+" ficha técnica";
+            openExternal("https://www.google.com/search?q="+Uri.encode(query),null);
+        });
+        lookupModelOnline(heading);
         label.setPadding(0,dp(6),0,0);
         ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();
         ((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(memory);
@@ -1002,7 +1010,7 @@ public class MainActivity extends Activity {
     }
     private static String marketName;
     /** Nome comercial do aparelho (ex.: "POCO X5 Pro 5G"); sem ele, fabricante + modelo (ex.: "Motorola moto g62 5G"). */
-    private static String deviceMarketName() {
+    private String deviceMarketName() {
         if(marketName!=null) return marketName;
         String name="";
         for(String prop:new String[]{"ro.product.marketname","ro.product.vendor.marketname","ro.config.marketing_name"}) {
@@ -1013,13 +1021,38 @@ public class MainActivity extends Activity {
             } catch(Exception ignored) { }
             if(!name.isEmpty()) break;
         }
+        // Sem nome do sistema: tabela embutida e, depois, o resultado da consulta online guardado em cache.
+        if(name.isEmpty()) name=DeviceModelCatalog.lookupEmbedded(Build.MODEL);
+        if(name.isEmpty()&&Build.MODEL!=null&&Build.MODEL.trim().equals(prefs.getString("modelOnlineKey",""))) name=prefs.getString("modelOnlineName","");
         if(name.isEmpty()) {
             String brand=Build.MANUFACTURER==null?"":Build.MANUFACTURER.trim(), model=Build.MODEL==null?"":Build.MODEL.trim();
             if(!brand.isEmpty()) brand=brand.substring(0,1).toUpperCase(Locale.ROOT)+brand.substring(1);
             name=model.toLowerCase(Locale.ROOT).startsWith(brand.toLowerCase(Locale.ROOT))?model:(brand+" "+model).trim();
+            marketNameIsFallback=true;
         }
         marketName=name;
         return name;
+    }
+    private static boolean marketNameIsFallback;
+    private static final long MODEL_LOOKUP_RETRY_MS=7L*24*3600*1000;
+    /** Se o nome ainda é só marca + código, busca o nome comercial na lista do Google Play (no máx. 1 vez a cada 7 dias, fora de dados móveis). */
+    private void lookupModelOnline(TextView heading) {
+        if(!marketNameIsFallback) return;
+        long now=System.currentTimeMillis();
+        if(now-prefs.getLong("modelOnlineTry",0)<MODEL_LOOKUP_RETRY_MS) return;
+        ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+        if(cm==null||cm.getActiveNetwork()==null||cm.isActiveNetworkMetered()) return; // o arquivo tem alguns MB
+        final String model=Build.MODEL==null?"":Build.MODEL.trim(), device=Build.DEVICE;
+        vendorWorker.execute(()-> {
+            try {
+                String found=DeviceModelCatalog.fetchOnline(model,device);
+                SharedPreferences.Editor e=prefs.edit().putLong("modelOnlineTry",System.currentTimeMillis());
+                if(!found.isEmpty()) e.putString("modelOnlineKey",model).putString("modelOnlineName",found);
+                e.apply();
+                if(found.isEmpty()) return;
+                runOnUiThread(()-> { marketName=found; marketNameIsFallback=false; heading.setText(found); });
+            } catch(Exception ignored) { } // sem internet: tenta de novo na próxima abertura
+        });
     }
     private static final int SIX_GHZ_NO=0, SIX_GHZ_UNVERIFIED=1, SIX_GHZ_CONFIRMED=2;
     private static final int WIFI_BAND_6_GHZ=8; // WifiScanner.WIFI_BAND_6_GHZ
