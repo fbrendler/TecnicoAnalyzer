@@ -65,7 +65,17 @@ public class MainActivity extends Activity {
     private int selectedWifiBand = 0;
     private boolean wifiDetail = false;
     private boolean wifiStandardsExpanded = true;
-    private boolean wifiAutoScanAttempted = false;
+    // Busca Wi-Fi: nova varredura ao entrar na aba e a cada 35 s enquanto ela estiver visível
+    // (o Android permite 4 buscas a cada 2 min por app em primeiro plano).
+    private static final long WIFI_RESCAN_MS = 35_000;
+    private long lastWifiScanRequestMs = 0; // SystemClock.elapsedRealtime() do último startScan
+    private boolean quietWifiScan = false;  // busca automática: sem avisos na tela
+    private boolean activityResumed = false;
+    private Runnable wifiRescanTicker;
+    private ScrollView pageScroll;
+    /** Textos com o RSSI do AP conectado, atualizados ao vivo pelo WifiInfo (a lista da varredura envelhece). */
+    private final List<TextView> liveRssiViews = new ArrayList<>();
+    private String liveRssiBssid;
     private int latencyRequest = 0;
     private List<ScanResult> wifiNetworks = new ArrayList<>();
     private Uri photo;
@@ -478,6 +488,12 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.57",
+            "Wi-Fi: o sinal (RSSI) das redes próximas não fica mais parado. Antes, só a primeira entrada na aba buscava redes; "
+            +"ao voltar para ela a lista mostrava o cache antigo do Android até fechar e abrir o app.\n"
+            +"A aba Wi-Fi busca de novo ao entrar e a cada 35 s enquanto estiver aberta (limite do Android: 4 buscas a cada 2 min), sem perder a rolagem.\n"
+            +"O rádio em que o celular está conectado mostra o sinal ao vivo, atualizado a cada 2 s.\n"
+            +"Rádios com leitura antiga mostram há quanto tempo foi a medição."},
         {"0.56",
             "O botão \"Calculadora HFC\" do menu passa a se chamar \"Calculadoras\": dentro dele o técnico escolhe HFC ou G-PON.\n"
             +"Nova Calculadora G-PON (da NAP/DIO à ONT, 1490 nm): potência na origem, distância da fibra, divisor 1:2, cordões, conectores e PTO, "
@@ -1083,6 +1099,7 @@ public class MainActivity extends Activity {
         bandSummaryTicker=new Runnable(){ @Override public void run() {
             if(tab!=1||isDestroyed()) return;
             refreshBandSteeringSummary();
+            refreshLiveRssi();
             handler.postDelayed(this,2000);
         }};
         handler.postDelayed(bandSummaryTicker,2000);
@@ -1141,6 +1158,7 @@ public class MainActivity extends Activity {
         TextView signal=text(connected==null?"—":connected.getRssi()+" dBm",17); signal.setGravity(Gravity.END);
         signal.setTextColor(signalColor(connected==null?-100:connected.getRssi()));
         connectedRow.addView(network,new LinearLayout.LayoutParams(0,-2,1)); connectedRow.addView(signal);
+        if(connected!=null) trackLiveRssi(signal,connected.getBSSID());
         card.addView(connectedRow);
         if(connected!=null) {
             int channelWidth=20;
@@ -1155,6 +1173,7 @@ public class MainActivity extends Activity {
                 LinearLayout item=new LinearLayout(this); item.setOrientation(1);
                 TextView label=text(metric[0],12); label.setTextColor(c.textSecondary);
                 TextView value=text(metric[1],14); value.setTextColor(metric[0].equals("Sinal")?signalColor(connected.getRssi()):c.text); value.setMaxLines(2);
+                if(metric[0].equals("Sinal")) trackLiveRssi(value,connected.getBSSID());
                 item.addView(label); item.addView(value); metrics.addView(item,new LinearLayout.LayoutParams(0,-2,1));
             }
             card.addView(metrics);
@@ -1467,8 +1486,11 @@ public class MainActivity extends Activity {
                 cell.setPadding(i%2==0?0:dp(10),dp(5),dp(6),dp(5));
                 LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
                 TextView band=text(bandName(bandOf(ap.frequency)),15); band.setTypeface(null,android.graphics.Typeface.BOLD); band.setPadding(0,0,0,0);
-                TextView signal=text(ap.level+" dBm",15); signal.setTypeface(null,android.graphics.Typeface.BOLD);
-                signal.setTextColor(signalColor(ap.level)); signal.setGravity(Gravity.END); signal.setPadding(0,0,0,0);
+                boolean radioActive=connected!=null&&connected.getBSSID()!=null&&connected.getBSSID().equalsIgnoreCase(ap.BSSID)&&connected.getRssi()!=-127;
+                int level=radioActive?connected.getRssi():ap.level;
+                TextView signal=text(level+" dBm",15); signal.setTypeface(null,android.graphics.Typeface.BOLD);
+                signal.setTextColor(signalColor(level)); signal.setGravity(Gravity.END); signal.setPadding(0,0,0,0);
+                if(radioActive) trackLiveRssi(signal,ap.BSSID);
                 top.addView(band,new LinearLayout.LayoutParams(0,-2,1)); top.addView(signal);
                 TextView channelText=text("Canal "+channel(ap.frequency)+" · "+width(ap.channelWidth)+" MHz",14);
                 channelText.setTextColor(c.textSecondary); channelText.setPadding(0,0,0,0);
@@ -1476,6 +1498,11 @@ public class MainActivity extends Activity {
                 bssid.setTextColor(c.textSecondary); bssid.setPadding(0,0,0,0); bssid.setMaxLines(1);
                 bssid.setTypeface(android.graphics.Typeface.MONOSPACE);
                 cell.addView(top); cell.addView(channelText); cell.addView(bssid);
+                long age=scanAgeSeconds(ap);
+                if(!radioActive&&age>=60) {
+                    TextView stale=text("leitura de "+(age<120?age+" s":age/60+" min")+" atrás",11);
+                    stale.setTextColor(c.warn); stale.setPadding(0,0,0,0); cell.addView(stale);
+                }
                 pair.addView(cell,new LinearLayout.LayoutParams(0,-2,1));
                 if(i==device.size()-1&&i%2==0&&device.size()>1) pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1)); // ímpar: mantém as colunas
             }
@@ -1575,6 +1602,10 @@ public class MainActivity extends Activity {
         if(tab==7&&index!=7) leaveRouter();
         if(tab==8&&index!=8) leaveSpeedTest(); // sair da tela encerra o teste de velocidade
         if(index==7&&routerTarget==null) index=4; // após recriar a Activity os dados da etiqueta não são restaurados
+        // Redesenho da própria aba Wi-Fi (busca automática): mantém a posição da rolagem.
+        final int keepScroll=index==1&&tab==1&&pageScroll!=null?pageScroll.getScrollY():0;
+        pageScroll=null; liveRssiViews.clear(); liveRssiBssid=null;
+        if(index!=1&&wifiRescanTicker!=null) handler.removeCallbacks(wifiRescanTicker);
         tab = index;
         page = new LinearLayout(this); page.setOrientation(1); page.setBackgroundColor(c.bg);
         page.setPadding(dp(16),dp(12),dp(16),dp(8));
@@ -1607,6 +1638,8 @@ public class MainActivity extends Activity {
         // Textos selecionáveis são focáveis; sem isto a ScrollView rola sozinha até o primeiro deles.
         scroll.setFocusableInTouchMode(true); scroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         body=new LinearLayout(this); body.setOrientation(1); body.setPadding(0,dp(4),0,dp(16)); scroll.addView(body);
+        pageScroll=scroll;
+        if(keepScroll>0) scroll.post(()->scroll.scrollTo(0,keepScroll));
         pullRefresh.addView(scroll,new android.view.ViewGroup.LayoutParams(-1,-1));
         page.addView(pullRefresh,new LinearLayout.LayoutParams(-1,0,1));
         addBottomNav(index);
@@ -1729,9 +1762,11 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams resultLp=new LinearLayout.LayoutParams(-1,-2); resultLp.topMargin=dp(12); result.setLayoutParams(resultLp);
         if(index==0||index==1||index==3||index==4||index==5||index==9) result.setVisibility(View.GONE); // Câmera: aparece só com resultado
         body.addView(result);
-        if(index==1&&!wifiDetail&&!wifiAutoScanAttempted) {
-            wifiAutoScanAttempted=true;
-            handler.post(this::scanWifi);
+        if(index==1&&!wifiDetail) {
+            // Antes só a primeira entrada na aba buscava; depois a lista ficava presa no cache do Android
+            // (RSSI antigo) até fechar o app. Agora busca ao entrar, se a última busca tiver mais de 35 s.
+            if(SystemClock.elapsedRealtime()-lastWifiScanRequestMs>=WIFI_RESCAN_MS) handler.post(this::scanWifi);
+            scheduleWifiRescan();
         }
         if(index==0) refreshPublicAddresses();
         // Volta para a lista sem varrer de novo; puxar para baixo faz nova varredura.
@@ -2335,16 +2370,46 @@ public class MainActivity extends Activity {
         if(scanTimeout!=null) handler.removeCallbacks(scanTimeout);
         if(scanReceiver!=null) { try {unregisterReceiver(scanReceiver);}catch(Exception ignored){} scanReceiver=null; }
     }
+    /** Agenda a próxima busca automática da aba Wi-Fi (35 s após a última busca pedida). */
+    private void scheduleWifiRescan() {
+        if(wifiRescanTicker!=null) handler.removeCallbacks(wifiRescanTicker);
+        wifiRescanTicker=()->{
+            if(tab!=1||wifiDetail||!activityResumed||isDestroyed()) return;
+            if(!busy&&scanReceiver==null) { quietWifiScan=true; try { scanWifi(); } finally { quietWifiScan=false; } }
+            if(tab==1&&!wifiDetail) scheduleWifiRescan();
+        };
+        long wait=Math.max(1000,WIFI_RESCAN_MS-(SystemClock.elapsedRealtime()-lastWifiScanRequestMs));
+        handler.postDelayed(wifiRescanTicker,wait);
+    }
+    private void trackLiveRssi(TextView view,String bssid) {
+        if(view==null||bssid==null) return;
+        liveRssiViews.add(view); liveRssiBssid=bssid;
+    }
+    /** Atualiza o RSSI do AP conectado sem nova varredura (WifiInfo é ao vivo; ScanResult é foto da busca). */
+    @SuppressWarnings("deprecation") private void refreshLiveRssi() {
+        if(liveRssiViews.isEmpty()||wm==null||liveRssiBssid==null) return;
+        WifiInfo info=wm.getConnectionInfo();
+        // Trocou de AP (roaming/band steering): a próxima busca redesenha a lista.
+        if(info==null||info.getBSSID()==null||!info.getBSSID().equalsIgnoreCase(liveRssiBssid)) return;
+        int rssi=info.getRssi(); if(rssi==-127) return;
+        for(TextView v:liveRssiViews) { v.setText(rssi+" dBm"); v.setTextColor(signalColor(rssi)); }
+    }
+    /** Idade da leitura do ScanResult em segundos (timestamp em µs desde o boot). */
+    private static long scanAgeSeconds(ScanResult ap) {
+        return Math.max(0,(SystemClock.elapsedRealtime()*1000-ap.timestamp)/1_000_000);
+    }
     private void scanWifi() {
         clearScan();
+        final boolean quiet=quietWifiScan;
+        lastWifiScanRequestMs=SystemClock.elapsedRealtime(); // também nas saídas antecipadas: a busca automática não repete a cada segundo
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) {
             if(pullRefresh!=null) pullRefresh.setRefreshing(false);
-            permissions(); return;
+            if(!quiet) permissions(); return;
         }
         android.location.LocationManager location=getSystemService(android.location.LocationManager.class);
         if(location!=null&&!location.isLocationEnabled()) {
             if(pullRefresh!=null) pullRefresh.setRefreshing(false);
-            Toast.makeText(this,"Ative a localização do Android para buscar redes Wi-Fi.",Toast.LENGTH_LONG).show(); return;
+            if(!quiet) Toast.makeText(this,"Ative a localização do Android para buscar redes Wi-Fi.",Toast.LENGTH_LONG).show(); return;
         }
         // A busca Wi-Fi não usa 'busy': o usuário pode trocar de aba enquanto o Android procura redes.
         scanReceiver=new BroadcastReceiver() { @Override public void onReceive(Context c,Intent i) {
@@ -2357,10 +2422,13 @@ public class MainActivity extends Activity {
         try {
             if(!wm.startScan()) {
                 clearScan(); if(pullRefresh!=null) pullRefresh.setRefreshing(false);
-                Toast.makeText(this,"O Android limitou a atualização; mostrando redes disponíveis em cache.",Toast.LENGTH_LONG).show(); return;
+                // Limite do Android: redesenha com o cache (pode ter busca recente de outro app) e mostra a idade das leituras.
+                if(tab==1&&!busy) show(1);
+                if(!quiet) Toast.makeText(this,"O Android limitou a atualização; mostrando redes disponíveis em cache.",Toast.LENGTH_LONG).show();
+                return;
             }
             if(result!=null) result.setText("Buscando redes…");
-            scanTimeout=()->{clearScan(); loadWifiScanCache(); if(tab==1&&!busy) { show(1); Toast.makeText(this,"Tempo de busca excedido; exibindo resultados em cache.",Toast.LENGTH_LONG).show(); }};
+            scanTimeout=()->{clearScan(); loadWifiScanCache(); if(tab==1&&!busy) { show(1); if(!quiet) Toast.makeText(this,"Tempo de busca excedido; exibindo resultados em cache.",Toast.LENGTH_LONG).show(); }};
             handler.postDelayed(scanTimeout,15000);
         }catch(Exception e) {
             clearScan(); if(pullRefresh!=null) pullRefresh.setRefreshing(false);
@@ -3455,11 +3523,16 @@ public class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         super.onPause();
+        activityResumed=false;
+        if(wifiRescanTicker!=null) handler.removeCallbacks(wifiRescanTicker);
         // App em segundo plano: o PING -t não continua escondido.
         stopContinuousPing();
     }
     @Override protected void onResume() {
         super.onResume();
+        activityResumed=true;
+        // Voltando para a aba Wi-Fi: retoma a busca automática (imediata se a última tiver mais de 35 s).
+        if(tab==1&&!wifiDetail) scheduleWifiRescan();
         // Voltando do painel de Wi-Fi: se já entrou na rede da etiqueta, oferece a configuração na hora.
         handler.postDelayed(this::checkLabelConnection,800);
         // Voltando da tela "instalar apps desconhecidos": se liberou, segue para a instalação.

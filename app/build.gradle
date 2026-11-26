@@ -7,8 +7,8 @@ android {
         minSdk 30
         targetSdk 35
         // Cada alteração: versionName +0.01 e versionCode +1 (registrar em CHANGELOG na MainActivity).
-        versionCode 47
-        versionName '0.56'
+        versionCode 48
+        versionName '0.57'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
