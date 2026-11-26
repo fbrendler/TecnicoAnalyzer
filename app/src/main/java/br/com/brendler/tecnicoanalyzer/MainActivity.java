@@ -488,6 +488,9 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.58",
+            "Calculadora HFC atualizada para a versão 0.34: o alerta de \"possível sinal desalinhado\" agora usa a faixa de TX do TAP de 36 a 43 dBmV "
+            +"(antes 37 a 44), tanto no TX calculado quanto no TX medido."},
         {"0.57",
             "Wi-Fi: o sinal (RSSI) das redes próximas não fica mais parado. Antes, só a primeira entrada na aba buscava redes; "
             +"ao voltar para ela a lista mostrava o cache antigo do Android até fechar e abrir o app.\n"

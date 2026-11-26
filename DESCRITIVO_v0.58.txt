@@ -1,0 +1,5 @@
+Técnico Analyzer 0.58 (versionCode 49)
+
+CALCULADORA HFC · VERSÃO 0.34
+• O alerta de "possível sinal desalinhado" passa a usar a faixa de TX do TAP de 36 a 43 dBmV (antes 37 a 44), no TX calculado (modo Ponto) e no TX medido (modo TAP/DG).
+• A Calculadora G-PON já estava na versão atual (0.71) e não mudou.
