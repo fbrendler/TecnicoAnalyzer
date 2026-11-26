@@ -20,11 +20,11 @@ Publique a versão atual do Técnico Analyzer. Siga os passos na ordem e **pare 
 4. **Mostrar um resumo e pedir minha confirmação** antes de publicar: versão, tamanho, SHA-256, certificado conferido e as notas da release (baseadas no `DESCRITIVO_vX.YY.txt`).
 
 5. **Publicar** (só depois do meu "ok"):
-   - copiar para `C:\workspace\tecnico-analyzer.apk` (nome exato);
-   - `gh release create vX.YY C:\workspace\tecnico-analyzer.apk -R fbrendler/tecnico-analyzer-download --title "Tecnico Analyzer X.YY" --notes-file <notas.md> --latest`;
+   - copiar para `C:\APPs\Ferramentas\TecnicoAnalyzer\apk\tecnico-analyzer.apk` (nome exato);
+   - `gh release create vX.YY C:\APPs\Ferramentas\TecnicoAnalyzer\apk\tecnico-analyzer.apk -R fbrendler/tecnico-analyzer-download --title "Tecnico Analyzer X.YY" --notes-file <notas.md> --latest`;
    - conferir: baixar de novo o link `releases/latest/download/tecnico-analyzer.apk` e comparar o SHA-256 com o do passo 3. (Evite `gh release view --json isLatest`: o campo não existe nesta versão do `gh`.)
 
-6. **Página de download** em `C:\workspace\tecnico-analyzer-download\index.html` (fazer `git pull` antes):
+6. **Página de download** em `C:\APPs\Ferramentas\TecnicoAnalyzer\download-pagina\index.html` (fazer `git pull` antes):
    - "Versão X.YY · 30 MB" (tamanho arredondado);
    - novo bloco "Novidades da X.YY" no topo da seção de novidades; o anterior vira "Na X.YY-0.01";
    - no texto de instalação: "Quem estiver entre a 0.41 e a <versão anterior> recebe o aviso da X.YY";

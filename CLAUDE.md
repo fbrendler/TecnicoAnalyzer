@@ -6,8 +6,8 @@ App Android nativo (Java, Android 11+/API 30) de ferramentas de campo para técn
 
 | O quê | Caminho |
 |---|---|
-| Este projeto | `C:\workspace\TecnicoAnalyzer` |
-| Página de download (repo público) | `C:\workspace\tecnico-analyzer-download` — se não existir: `git clone https://github.com/fbrendler/tecnico-analyzer-download.git` dentro de `C:\workspace` |
+| Este projeto | `C:\APPs\Ferramentas\TecnicoAnalyzer\codigo` |
+| Página de download (repo público) | `C:\APPs\Ferramentas\TecnicoAnalyzer\download-pagina` — se não existir: `git clone https://github.com/fbrendler/tecnico-analyzer-download.git download-pagina` dentro de `C:\APPs\Ferramentas\TecnicoAnalyzer` |
 | Chave de assinatura | `C:\Users\DELL7070\OneDrive\FÁBIO\tecnico-analyzer-assinatura\tecnico-analyzer-release.jks` (cópia de segurança no Google Drive, pasta `tecnico-analyzer`) |
 | Senhas da chave | `keystore.properties` na raiz deste projeto (fora do Git) |
 | Gradle 9.6.0 | `%USERPROFILE%\.gradle\wrapper\dists\gradle-9.6.0-bin\...\bin\gradle.bat` (o projeto **não** tem `gradlew`) |
