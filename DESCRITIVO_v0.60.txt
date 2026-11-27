@@ -1,0 +1,8 @@
+Técnico Analyzer 0.60 (versionCode 51)
+
+RSSI NA CÂMERA (AR) COM ARCORE
+• Etiquetas de sinal no ambiente: ícone Wi-Fi, dBm em destaque e latência até o gateway (ms), em verde, amarelo ou vermelho conforme o sinal.
+• Cada etiqueta fica ancorada no local real da medição e encolhe com a distância, como um objeto de verdade: ao andar, ela continua no lugar certo.
+• Modo Auto (ligado por padrão): uma etiqueta é solta a cada 2 m percorridos. O botão "Fixar ponto" marca um lugar manualmente.
+• A leitura atual aparece grande no canto direito ("Sinal agora"); a legenda de cores continua na parte de baixo.
+• Aparelhos sem ARCore (ou sem o Google Play Services para AR) abrem automaticamente o modo anterior, por giroscópio.

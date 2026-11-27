@@ -14,12 +14,15 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- ARCore opcional: sem ele o RSSI na câmera usa o modo por giroscópio. -->
+    <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
     <!-- Android 11+: necessário para saber se o app Speedtest está instalado e abri-lo direto. -->
     <queries>
         <package android:name="org.zwanoo.android.speedtest" />
     </queries>
     <!-- usesCleartextTraffic: páginas de configuração dos roteadores na rede local são HTTP (http://192.168.x.1). -->
     <application android:label="Técnico Analyzer" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="true" android:supportsRtl="true">
+        <meta-data android:name="com.google.ar.core" android:value="optional" />
         <!-- configChanges: girar o aparelho ou usar tela dividida não recria a tela (não perde página do roteador, HFC, etiqueta). -->
         <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
@@ -29,6 +32,7 @@
         </activity>
         <activity android:name=".BandSteeringActivity" android:exported="false" android:label="Band steering" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <activity android:name=".WifiArActivity" android:exported="false" android:label="RSSI na câmera" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+        <activity android:name=".WifiArCoreActivity" android:exported="false" android:label="RSSI na câmera (AR)" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <activity android:name=".SpeedtestClaroActivity" android:exported="false" android:label="Speedtest CLI Android" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <activity android:name=".VisualTraceActivity" android:exported="false" android:label="Visual Trace" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">

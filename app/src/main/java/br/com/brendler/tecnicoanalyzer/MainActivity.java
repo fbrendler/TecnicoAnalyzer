@@ -488,6 +488,11 @@ public class MainActivity extends Activity {
 
     /** Histórico mostrado na tela Sobre. A cada alteração: nova entrada no topo e versão +0.01 no build.gradle. */
     private static final String[][] CHANGELOG = {
+        {"0.60",
+            "RSSI na câmera (AR) com ARCore: etiquetas de sinal (ícone Wi-Fi, dBm em destaque e latência até o gateway em ms), nas cores verde/amarelo/vermelho, "
+            +"ficam ancoradas no local real da medição e encolhem com a distância, como objetos de verdade. Com o modo Auto, o app solta uma etiqueta a cada 2 m "
+            +"percorrido; o botão Fixar ponto marca um lugar manualmente. A leitura atual aparece grande no canto da tela. "
+            +"Se o aparelho não tem ARCore, abre o modo anterior por giroscópio."},
         {"0.59",
             "Informações: o nome comercial do aparelho agora é localizado também para modelos recentes (ex.: SM-S938B vira Samsung Galaxy S25 Ultra). "
             +"Quando o sistema não informa o nome, o app usa uma tabela embutida e, se o modelo ainda for desconhecido, consulta a lista de aparelhos do Google Play "
@@ -3386,7 +3391,7 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation") private void addRoomSurveyUi() {
         button("‹  Voltar à varredura",()->show(3));
-        primary(button("RSSI na câmera (AR)",()->startActivity(new Intent(this,WifiArActivity.class))));
+        primary(button("RSSI na câmera (AR)",()->startActivity(new Intent(this,WifiArCoreActivity.class))));
         // Leitura ao vivo do Wi-Fi conectado.
         LinearLayout live=new LinearLayout(this); live.setOrientation(LinearLayout.VERTICAL);
         live.setPadding(dp(14),dp(10),dp(14),dp(10)); live.setBackground(roundRect(c.surface,dp(14),c.border));
